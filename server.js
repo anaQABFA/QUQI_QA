@@ -302,15 +302,23 @@ app.get('/api/docs/:col', colOk, wrap(async (req, res) => {
   res.json(out);
 }));
 /* Un analista QA puede probar como máximo 2 proyectos a la vez (abiertos = recibidos en QA y sin cerrar). Se valida cuando un proyecto pasa a contar para él:
-   al asignarlo, al recibirlo en QA o al reabrirlo. Lo ya asignado antes no se toca. */
+   al asignarlo, al recibirlo en QA o al reabrirlo. Lo ya asignado antes no se toca.
+   Excepción: un proyecto con un bug stopper abierto NO cuenta para el límite (está detenido), así que el analista puede recibir otro
+   aunque ya tenga 2 abiertos (la pantalla muestra, p. ej., 3/2). */
 const MAX_PROJ_ANALISTA = 2;
 const countsFor = p => !!p && !metrics.isClosed(p) && metrics.isReceived(p);
+async function stoppedProjectIds() {
+  const r = await db.q("SELECT DISTINCT data->>'projectId' AS pid FROM docs WHERE col='seguimiento' AND data->>'tipo'='stopper' AND COALESCE(data->>'estado','')<>'resuelto'");
+  return new Set(r.rows.map(x => x.pid));
+}
 async function checkProjectLimit(id, cur, nxt) {
   const a = nxt && nxt.asignacion && nxt.asignacion.analista; if (!a || a.id == null || !countsFor(nxt)) return;
   const wasHis = cur && countsFor(cur) && cur.asignacion && cur.asignacion.analista && Number(cur.asignacion.analista.id) === Number(a.id);
   if (wasHis) return;
   const others = (await store.listDocs('projects')).filter(r => r.id !== id && r.data && r.data.asignacion && r.data.asignacion.analista && Number(r.data.asignacion.analista.id) === Number(a.id) && countsFor(r.data));
-  if (others.length >= MAX_PROJ_ANALISTA) throw { status: 400, msg: (a.name || 'El analista') + ' ya tiene ' + others.length + ' proyectos abiertos (' + others.slice(0, 3).map(r => r.data.name || r.id).join(' y ') + '). Un analista puede probar máximo ' + MAX_PROJ_ANALISTA + ' a la vez: cierra uno o asigna este proyecto a otro analista.' };
+  const stopped = await stoppedProjectIds();
+  const activos = others.filter(r => !stopped.has(r.id));
+  if (activos.length >= MAX_PROJ_ANALISTA) throw { status: 400, msg: (a.name || 'El analista') + ' ya tiene ' + activos.length + ' proyectos abiertos sin stopper (' + activos.slice(0, 3).map(r => r.data.name || r.id).join(' y ') + '). Un analista puede probar máximo ' + MAX_PROJ_ANALISTA + ' a la vez; solo se permite uno más cuando alguno de sus proyectos tiene un bug stopper abierto. Cierra uno o asigna este proyecto a otro analista.' };
 }
 async function syncPname(id, name) {
   const r = await store.getDoc('azure_bugs', id);

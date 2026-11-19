@@ -3634,14 +3634,22 @@ function apoyoHoras(a, date){ return apoyoEntries(a, date).reduce((s, x) => s + 
 
 /* ---- límite de 2 proyectos abiertos (recibidos y sin cerrar) ---- */
 function analystOpenProjects(a){ return analystProjects(a).filter(p => !isClosed(p) && isReceived(p)); }
+/* Un proyecto con un bug stopper abierto no cuenta para el límite: el analista puede recibir otro y el contador sale, p. ej., 3/2. */
+function loadInfo(list){
+  const stopped = list.filter(p => stopperOpenCount(p.id) > 0).length;
+  return { n: list.length, stopped, activos: list.length - stopped };
+}
 function loadLabel(userId){
-  const n = projects.filter(p => p.asignacion && p.asignacion.analista && Number(p.asignacion.analista.id)===Number(userId) && !isClosed(p) && isReceived(p)).length;
-  return n + '/' + MAX_PROY_ANALISTA + ' en curso';
+  const li = loadInfo(projects.filter(p => p.asignacion && p.asignacion.analista && Number(p.asignacion.analista.id)===Number(userId) && !isClosed(p) && isReceived(p)));
+  return li.n + '/' + MAX_PROY_ANALISTA + ' en curso' + (li.stopped ? ' · ' + li.stopped + ' con stopper' : '');
 }
 function loadBadge(a){
   if(!a.userId) return '';
-  const n = analystOpenProjects(a).length, cls = n > MAX_PROY_ANALISTA ? 'ans-incumple' : n===MAX_PROY_ANALISTA ? 'ans-en_curso' : 'ans-cumple';
-  return `<span class="badge ${cls}" title="Un analista puede probar máximo ${MAX_PROY_ANALISTA} proyectos abiertos a la vez"><span class="dot"></span>${n} de ${MAX_PROY_ANALISTA} proyectos en curso${n > MAX_PROY_ANALISTA ? ' · excede el límite' : ''}</span>`;
+  const li = loadInfo(analystOpenProjects(a)), n = li.n;
+  const over = li.activos > MAX_PROY_ANALISTA;
+  const cls = over ? 'ans-incumple' : n > MAX_PROY_ANALISTA ? 'badge-parcial' : n===MAX_PROY_ANALISTA ? 'ans-en_curso' : 'ans-cumple';
+  const extra = over ? ' · excede el límite' : (li.stopped ? ' · ' + li.stopped + ' con stopper abierto (no cuenta' + (li.stopped===1 ? '' : 'n') + ')' : '');
+  return `<span class="badge ${cls}" title="Un analista puede probar máximo ${MAX_PROY_ANALISTA} proyectos abiertos a la vez; los que tienen un bug stopper abierto no cuentan para el límite"><span class="dot"></span>${n} de ${MAX_PROY_ANALISTA} proyectos en curso${extra}</span>`;
 }
 
 /* ---- proyectos donde se puede registrar apoyo ---- */
