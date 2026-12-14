@@ -2247,10 +2247,9 @@ function render(){
   else if(currentView==='azure') html = viewAzure();
   else if(currentView==='bitacora') html = viewBitacora();
   else if(currentView==='ambientes') html = viewAmbientes();
-  else if(currentView==='cargue') html = viewCargue();
   else if(currentView==='po') html = viewPO();
   app.innerHTML = html;
-  const wrapEl = document.querySelector('.wrap'); if(wrapEl) wrapEl.classList.toggle('wide', currentView==='ambientes' || currentView==='cargue');
+  const wrapEl = document.querySelector('.wrap'); if(wrapEl) wrapEl.classList.toggle('wide', currentView==='ambientes' || (currentView==='nuevo' && nuevoModoActual()==='azure'));
   applyRoleUI();
   if(projQ && selectedProjectId && (currentView==='proyectos' || currentView==='cerrados')) pqHighlight();
   window.scrollTo(0, y);
@@ -2332,7 +2331,7 @@ function viewTablero(){
     ${stopPanel()}
     ${bitPanel}
     ${ambTableroPanel()}
-    <div class="panel"><div class="panel-head"><div><h2>Proyectos</h2><p class="hint">Vista consolidada del equipo</p></div><button class="btn btn-primary btn-sm" data-act="tab" data-tab="nuevo" type="button">+ Nuevo proyecto</button></div>
+    <div class="panel"><div class="panel-head"><div><h2>Proyectos</h2><p class="hint">Vista consolidada del equipo</p></div><button class="btn btn-primary btn-sm" data-act="tab" data-tab="nuevo" type="button">+ Nuevo proyecto en QA</button></div>
       ${projects.some(p => !isClosed(p)) ? projectListRows(projects.filter(p => !isClosed(p)).slice(0,6)) : `<div class="empty">${projects.length ? 'No hay proyectos en curso; los certificados están en la pestaña Cerrados.' : (isAdmin() ? 'Todavía no hay proyectos. Crea el primero desde “Nuevo proyecto”.' : 'Todavía no tienes proyectos asignados.')}</div>`}</div>`;
 }
 function stopperOpenCount(pid){ return segs.filter(e => e.projectId===pid && e.tipo==='stopper' && e.estado!=='resuelto').length; }
@@ -2417,7 +2416,7 @@ function projectListRows(list, withDelete){
 function viewProyectos(){
   const open = projects.filter(p => !isClosed(p)), nClosed = projects.length - open.length;
   return `<div class="panel"><div class="panel-head"><div><h2>Proyectos</h2><p class="hint">${open.length} en curso${nClosed ? ' · ' + nClosed + ' cerrado' + (nClosed>1?'s':'') + ' en la pestaña Cerrados' : ''}</p></div>
-    <button class="btn btn-primary btn-sm" data-act="tab" data-tab="nuevo" type="button">+ Nuevo proyecto</button></div>
+    <button class="btn btn-primary btn-sm" data-act="tab" data-tab="nuevo" type="button">+ Nuevo proyecto en QA</button></div>
     ${open.length ? projectListRows(open, true) : `<div class="empty">${projects.length ? 'No hay proyectos en curso. Los certificados están en la pestaña Cerrados.' : (isAdmin() ? 'Todavía no hay proyectos.' : 'Todavía no tienes proyectos asignados.')}</div>`}</div>`;
 }
 /* ---- pestaña Cerrados ---- */
@@ -3009,9 +3008,18 @@ function estBlockHtml(){
         <div class="small" id="draftFinTxt" style="margin-top:6px;">${qaFinText(draft.testStart, val)}</div>
         <div class="small" style="margin-top:6px;">El proyecto queda en el <strong>backlog de QA</strong> al cargarlo. Se <strong>recibe</strong> después (con el ${RECEP_MIN_PCT}% de entrega y esta estimación, inicio y fin) y las pruebas cuentan desde la fecha de inicio. Días hábiles: lunes a viernes, sin festivos de Colombia ni días congelados. Puedes ajustarlo después.</div></div></div></div>`;
 }
+/* «Nuevo proyecto en QA» reúne los dos caminos: cargar desde el requerimiento (Azure DevOps + QUQI) y crear a mano (lo que antes era «Nuevo proyecto»). */
+let nuevoModo = null;
+function nuevoModoActual(){ return cargueNS ? (nuevoModo || 'azure') : 'manual'; }
 function viewNuevo(){
+  if(!cargueNS) return viewNuevoManual();
+  const m = nuevoModoActual(), chip = (id, label) => `<button class="chipbtn ${m===id ? 'active' : ''}" data-act="nuevo-modo" data-m="${id}" type="button" role="tab" aria-selected="${m===id}">${label}</button>`;
+  return `<div class="chipbar" style="margin-bottom:12px;" role="tablist" aria-label="Cómo crear el proyecto">${chip('azure', '🚀 Cargar desde el requerimiento (Azure DevOps + QUQI)')}${chip('manual', '✍️ Crear a mano en QUQI')}</div>
+    ${m==='azure' ? viewCargue() : viewNuevoManual()}`;
+}
+function viewNuevoManual(){
   const st = createState();
-  return `<div class="panel"><div class="panel-head"><div><h2>Nuevo proyecto</h2><p class="hint">Sube el requerimiento (Excel, PDF, Word, PowerPoint, texto o imagen) y la IA detecta las historias de usuario con sus criterios, o agrégalas manualmente.</p></div></div>
+  return `<div class="panel"><div class="panel-head"><div><h2>Crear a mano en QUQI</h2><p class="hint">Sube el requerimiento (Excel, PDF, Word, PowerPoint, texto o imagen) y la IA detecta las historias de usuario con sus criterios, o agrégalas manualmente.</p></div></div>
     <div style="margin-bottom:14px;"><label class="field-label" for="projNameInput">Nombre del proyecto</label><input type="text" id="projNameInput" data-f="projName" value="${escapeHtml(draft.name)}" placeholder="Ej. FinanFast Vehículo — Fase 2" /></div>
     ${asigNewHtml()}
     <div class="rowgrid"><div><label class="field-label">Archivo de requerimiento</label>
@@ -3957,13 +3965,13 @@ function isAdmin(){ return ROLE()==='admin'; }
 function canEdit(){ const r = ROLE(); return r==='admin' || r==='analista'; }
 function canComment(){ const r = ROLE(); return r==='admin' || r==='analista' || r==='po'; }
 
-const TABS_ALL = [['tablero','Tablero'],['proyectos','Proyectos'],['cerrados','Cerrados'],['nuevo','Nuevo proyecto'],['azure','Azure y ANS'],['bitacora','Bitácora diaria'],['ambientes','Ambientes'],['cargue','Cargue de proyectos en QA']];
+const TABS_ALL = [['tablero','Tablero'],['proyectos','Proyectos'],['cerrados','Cerrados'],['nuevo','Nuevo proyecto en QA'],['azure','Azure y ANS'],['bitacora','Bitácora diaria'],['ambientes','Ambientes']];
 function tabsForRole(){
   const r = ROLE();
   if(r==='po') return [['po','Mis proyectos'],['ambientes','Ambientes']];
   if(r==='ambientes' || r==='ambientes_dev') return [['ambientes','Ambientes']];
   const hide = ({pmo:['nuevo'], pmo_lider:['nuevo','azure','bitacora'], analista:['nuevo','azure']})[r] || [];
-  return TABS_ALL.filter(t => hide.indexOf(t[0])<0 && (t[0]!=='cargue' || (r==='admin' && !!cargueNS)));
+  return TABS_ALL.filter(t => hide.indexOf(t[0])<0);
 }
 function tabAllowed(id){ return tabsForRole().some(t => t[0]===id); }
 function defaultView(){ const r = ROLE(); return r==='po' ? 'po' : (r==='ambientes' || r==='ambientes_dev') ? 'ambientes' : 'tablero'; }
@@ -5329,7 +5337,7 @@ async function carCrearQuqi(p){
     const np = projects.find(x => x.id===id); if(np && data.azureTest.proyecto) azSync(np, true);
   }catch(e){
     console.error(e);
-    L('⚠️ Azure DevOps quedó listo, pero no se pudo crear el proyecto en QUQI: ' + ((e && (e.message || e.msg)) || 'error inesperado') + '. Créalo en «Nuevo proyecto» o repite el cargue (no duplica lo de Azure).');
+    L('⚠️ Azure DevOps quedó listo, pero no se pudo crear el proyecto en QUQI: ' + ((e && (e.message || e.msg)) || 'error inesperado') + '. Créalo en «Crear a mano en QUQI» o repite el cargue (no duplica lo de Azure).');
   }
   p.quqiBusy = false; render();
 }
@@ -5342,7 +5350,7 @@ function carQuqiPanel(p, r){
   const campos = p.crear && !ya ? `${roster ? `<div class="rowgrid g3" style="margin-top:8px;">${ASIG_KEYS.map(sel).join('')}</div>` : ''}
       <div class="rowgrid g3" style="margin-top:8px;"><div><label class="field-label">Días hábiles a probar (opcional)</label><input type="number" min="1" max="200" data-f="carDias" data-p="${escapeHtml(p.key)}" value="${escapeHtml(p.dias)}" placeholder="Vacío = estimación automática" /></div>
       <div><label class="field-label">Fecha de inicio de pruebas (opcional)</label><input type="date" data-f="carInicio" data-p="${escapeHtml(p.key)}" value="${escapeHtml(p.inicio)}" /></div></div>
-      <p class="small" style="margin:6px 0 0;">Se crea con las ${r.historias.length} historia(s) y sus criterios, repartiendo el peso por igual (ajústalo después en el proyecto). Sin fecha de inicio queda en el backlog de QA, igual que en «Nuevo proyecto».</p>` : '';
+      <p class="small" style="margin:6px 0 0;">Se crea con las ${r.historias.length} historia(s) y sus criterios, repartiendo el peso por igual (ajústalo después en el proyecto). Sin fecha de inicio queda en el backlog de QA, igual que al crear a mano.</p>` : '';
   return `<div style="margin-top:12px;padding:10px;border:1px solid var(--border);border-radius:8px;"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;"><input type="checkbox" data-f="carCrear" data-p="${escapeHtml(p.key)}" ${p.crear && !ya ? 'checked' : ''} ${ya ? 'disabled' : ''} style="margin-top:3px;" />
     <span><b>Crear también el proyecto en QUQI</b> al terminar en Azure DevOps (historias de usuario, asignación y vínculo con el Test Plan).${ya ? '<br><span class="small">Ya existe un proyecto «' + escapeHtml(p.nombre) + '» en QUQI: no se creará otro.</span>' : ''}</span></label>${campos}</div>`;
 }
@@ -5421,7 +5429,7 @@ function viewCargue(){
   if(!cargueNS) return `<div class="panel"><h2>Cargue de proyectos en QA</h2><p class="hint">Este módulo está disponible en la versión web (con servidor) para el administrador.</p></div>`;
   if(carSt===null && !carStLoading){ carStLoading = true; carLoadEstado(); }
   const tab = (id, label) => `<button class="chipbtn ${carTab===id ? 'active' : ''}" data-act="cargue-tab" data-t="${id}" type="button">${label}</button>`;
-  return `<div class="panel"><div class="panel-head"><div><h2>Cargue de proyectos en QA</h2><p class="hint">Lee los requerimientos (Drive o archivo), detecta las Historias de Usuario y publica en Azure DevOps el Feature, las User Stories, el Test Plan y los casos de prueba diseñados con IA.</p></div></div>
+  return `<div class="panel"><div class="panel-head"><div><h2>Cargar desde el requerimiento</h2><p class="hint">Lee los requerimientos (Drive o archivo), detecta las Historias de Usuario y publica en Azure DevOps el Feature, las User Stories, el Test Plan y los casos de prueba diseñados con IA.</p></div></div>
     ${carSt && carSt.error ? `<div class="small" style="color:var(--critical);margin-bottom:10px;">⚠ ${escapeHtml(carSt.error)}</div>` : ''}${carChips()}
     <div class="flexrow" style="gap:8px;margin-bottom:14px;">${tab('proyectos', 'Proyectos en Drive')}${tab('subir', 'Subir archivo')}${tab('historial', 'Historial')}</div>
     ${carTab==='proyectos' ? carViewProyectos() : carTab==='subir' ? carViewSubir() : carViewHist()}</div>`;
@@ -6042,6 +6050,7 @@ function onClick(e){
   const el = t.closest && t.closest('[data-act]'); if(!el || el.disabled) return;
   const act = el.dataset.act;
   if(!roleAllowsAct(act) || (act==='tab' && !tabAllowed(el.dataset.tab))){ if(act!=='tab') roleDenied(); return; }
+  if(act==='nuevo-modo'){ nuevoModo = el.dataset.m==='manual' ? 'manual' : 'azure'; render(); window.scrollTo(0,0); return; }
   if(act==='tab' && el.dataset.tab==='nuevo') loadRoster().then(() => { if(currentView==='nuevo') render(); });
   if(roleClick(act, el)) return;
   if(bitClick(act, el)) return;
