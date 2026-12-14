@@ -389,6 +389,7 @@ app.delete('/api/docs/:col/:id', colOk, wrap(async (req, res) => {
   }
   await store.delDoc(req.params.col, req.params.id);
   broadcast({ op: 'del', col: req.params.col, id: req.params.id });
+  if (req.params.col === 'amb_hist') await ambientes.cerrarAfectados(req.params.id, new Date().toISOString(), broadcast).catch(e => console.error('Descongelar proyectos:', e && e.message));   /* si se borra una falla abierta, sus proyectos no se quedan congelados */
   if (req.params.col === 'analistas') {
     const bd = await db.q("DELETE FROM docs WHERE col='bitacora' AND left(id, length($1) + 1) = $1 || '_' RETURNING id", [req.params.id]);
     bd.rows.forEach(r => broadcast({ op: 'del', col: 'bitacora', id: r.id }));
@@ -533,6 +534,11 @@ app.get('/api/ambientes/estado', ambOk, wrap(async (req, res) => res.json(Object
 app.post('/api/ambientes/marcar', ambOk, wrap(async (req, res) => {
   if (!ambRate(req.user.id)) return res.status(429).json({ error: 'Demasiados cambios seguidos; espera unos minutos.' });
   try { res.json(await ambientes.setEstado(req.user, req.body, broadcast)); } catch (e) { if (e && e.status && e.msg) return fail(res, e); throw e; }
+}));
+app.get('/api/ambientes/proyectos', ambOk, wrap(async (req, res) => res.json({ proyectos: await ambientes.proyectosAbiertos(req.user) })));
+app.post('/api/ambientes/afectados', ambOk, wrap(async (req, res) => {
+  if (!ambRate(req.user.id)) return res.status(429).json({ error: 'Demasiados cambios seguidos; espera unos minutos.' });
+  try { res.json(await ambientes.afectados(req.user, req.body, broadcast)); } catch (e) { if (e && e.status && e.msg) return fail(res, e); throw e; }
 }));
 app.post('/api/ambientes/reintentar', ambOk, wrap(async (req, res) => {
   if (!ambRate(req.user.id)) return res.status(429).json({ error: 'Demasiados intentos seguidos; espera unos minutos.' });

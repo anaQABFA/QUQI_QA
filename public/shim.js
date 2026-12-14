@@ -137,9 +137,11 @@
   /* ---------- Ambientes QA: el servidor crea/cierra el Issue y envía el correo ---------- */
   const ambientesNS = {
     estado: () => api('GET', '/api/ambientes/estado'),
-    marcar: (hojaId, rk, valor, descripcion) => api('POST', '/api/ambientes/marcar', { hojaId, rk, valor, descripcion }),
+    marcar: (hojaId, rk, valor, descripcion, proyectos) => api('POST', '/api/ambientes/marcar', { hojaId, rk, valor, descripcion, proyectos }),
     duplicarDev: () => api('POST', '/api/ambientes/duplicar-dev', {}),
     reintentar: id => api('POST', '/api/ambientes/reintentar', { id }),
+    proyectos: () => api('GET', '/api/ambientes/proyectos'),
+    afectados: body => api('POST', '/api/ambientes/afectados', body),
     probarCorreo: to => api('POST', '/api/ambientes/probar-correo', { to })
   };
 

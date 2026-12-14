@@ -188,6 +188,11 @@
   .inc-badges{ display:flex; gap:6px; flex-wrap:wrap; }
   .incbody{ padding:0 12px 12px; }
   .ambsec{ margin-top:14px; } .ambsec-h{ font-weight:700; font-size:13px; margin-bottom:6px; }
+  .pybox{ margin-top:12px; padding:10px 12px; border:1px dashed var(--border); border-radius:10px; }
+  .pyrow{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:4px 0; border-bottom:1px solid var(--border); }
+  .pyrow:last-child{ border-bottom:0; } .pyname{ flex:1; min-width:180px; }
+  .pyrow select{ width:auto; flex:0 0 190px; min-width:0; } .pyrow .btn{ flex:0 0 auto; }
+  .pyres{ display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; } .pyopt{ text-align:left; }
   .msgpre{ background:var(--surface-alt); border:1px solid var(--border); border-radius:8px; padding:10px 12px; font-family:inherit; font-size:12.5px; white-space:pre-wrap; max-height:260px; overflow:auto; margin:6px 0 8px; }
   .noticebox{ border-color:var(--good); }
   .rowgrid3{ display:grid; grid-template-columns:130px 1fr 1fr; gap:8px; margin-bottom:6px; }
@@ -678,6 +683,7 @@ const SEG_TIPOS = [
   {k:'congelado', label:'Congelado por prioridad de otro proyecto', cls:'t-congelado'},
   {k:'certificado_qa', label:'Certificado QA', cls:'t-certqa'},
   {k:'amb_bloqueado', label:'Bloqueado por ambiente', cls:'t-ambiente'},
+  {k:'amb_falla', label:'Falla de ambiente (proyecto afectado)', cls:'t-ambiente', auto:true},
   {k:'comentario', label:'Comentario', cls:'t-coment'},
   {k:'nota', label:'Nota del día', cls:'t-nota'},
   {k:'reanudado', label:'Reanudado', cls:'t-alcance'},
@@ -718,6 +724,26 @@ function bizDaysBetween(a, b, inclusive){
   while((inclusive ? d <= end : d < end) && guard++ < 4000){ if(isBizDay(ymd(d))) n++; d = addDays(d, 1); }
   return n;
 }
+/* ---- falla de ambiente: proyectos afectados (entradas amb_falla) ----
+   total   → los días hábiles NO cuentan como tiempo de QA y no se exige la meta diaria (como el congelado por prioridad)
+   parcial → los días SÍ cuentan, pero no se exige la meta diaria. Cada entrada va de su fecha a su finFecha (o sigue abierta). */
+function bizList(a, b, inclusive){
+  const out = []; let d = parseYmd(a); const end = parseYmd(b); let guard = 0;
+  while((inclusive ? d <= end : d < end) && guard++ < 4000){ const s = ymd(d); if(isBizDay(s)) out.push(s); d = addDays(d, 1); }
+  return out;
+}
+function envFreezeInfo(entries, todayStr){
+  const total = [], parcial = [];
+  entries.forEach(e => {
+    if(e.tipo !== 'amb_falla' || !e.fecha) return;
+    const it = { id:e.id||'', desde:e.fecha, hasta:e.finFecha||'', abierto:!e.finFecha, alcance:e.alcance==='parcial' ? 'parcial' : 'total', issue:e.issue||'', ambiente:e.ambiente||'', recId:e.recId||'' };
+    if(!it.abierto && it.hasta < it.desde) it.hasta = it.desde;
+    it.dias = it.abierto ? bizList(it.desde, todayStr, true).length : bizList(it.desde, it.hasta, false).length;
+    (it.alcance==='parcial' ? parcial : total).push(it);
+  });
+  return { total, parcial, totalAbierto: total.some(i => i.abierto), parcialAbierto: parcial.some(i => i.abierto) };
+}
+const envCubre = (it, d) => d >= it.desde && (it.abierto || d < it.hasta);
 /* Periodos en los que el proyecto estuvo congelado por la prioridad de otro (desde 'congelado' hasta 'reanudado').
    Los días se cuentan como hábiles: del día del congelamiento al día anterior a la reanudación (o hasta hoy, inclusive, si sigue congelado). */
 function freezeInfo(entries, todayStr){
@@ -731,7 +757,16 @@ function freezeInfo(entries, todayStr){
   intervals.forEach(i => { i.dias = bizDaysBetween(i.desde, i.hasta, false); i.calendario = Math.max(0, diffDays(i.desde, i.hasta)); });
   let days = intervals.reduce((s,i) => s + i.dias, 0), cal = intervals.reduce((s,i) => s + i.calendario, 0);
   if(open){ open.dias = bizDaysBetween(open.desde, todayStr, true); open.calendario = Math.max(0, diffDays(open.desde, todayStr)) + 1; days += open.dias; cal += open.calendario; }
-  return { frozen:!!open, current:open, intervals, days, calDays:cal, periods:intervals.length + (open?1:0) };
+  const env = envFreezeInfo(entries, todayStr);
+  let daysAll = days;
+  if(env.total.length){   /* unión de días hábiles: prioridad + fallas de ambiente en total (sin contar dos veces el mismo día) */
+    const set = new Set();
+    intervals.forEach(i => bizList(i.desde, i.hasta, false).forEach(x => set.add(x)));
+    if(open) bizList(open.desde, todayStr, true).forEach(x => set.add(x));
+    env.total.forEach(i => (i.abierto ? bizList(i.desde, todayStr, true) : bizList(i.desde, i.hasta, false)).forEach(x => set.add(x)));
+    daysAll = set.size;
+  }
+  return { frozen:!!open || env.totalAbierto, prioFrozen:!!open, current:open, intervals, days:daysAll, prioDays:days, calDays:cal, periods:intervals.length + (open?1:0), env };
 }
 /* ¿Es coherente la secuencia congelado → reanudado? (sin reanudar antes de congelar ni congelar dos veces seguidas) */
 function freezeSeqOk(entries){
@@ -803,6 +838,10 @@ function isClosed(p){ return !!p && (p.status==='certificado' || !!p.cerradoEn);
 function closedAt(p){ return (p && (p.cerradoEn || p.certifiedAt)) || ''; }
 const NOV_HEAD = ['Fecha','Tipo','Detalle','HU / criterio','Motivo o descripción','Horario del bloqueo','Bug / issue','Estado','Registrado por','Registrado el','Después de certificar','Última edición'];
 function novSorted(entries){ return entries.slice().sort((a,b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.ts).localeCompare(String(b.ts))); }
+/* Issue de una falla de ambiente: el número vivo del histórico (si se corrigió después) o el copiado en la entrada. */
+function ambFallaRec(e){ try{ return (typeof ambHist!=='undefined' && ambHist) ? ambHist.find(r => r.id===e.recId) : null; }catch(_){ return null; } }
+function ambFallaIssue(e){ const r = ambFallaRec(e); return String((r && r.issue) || e.issue || '').replace(/^#/, ''); }
+function ambFallaIssueUrl(e){ const r = ambFallaRec(e); return String((r && r.issueUrl) || e.issueUrl || ''); }
 function ambHorario(e){
   const a = timeToMin(e.horaIni), b = timeToMin(e.horaFin);
   if(a!=null && b!=null && b>a) return e.horaIni + ' – ' + e.horaFin + ' (' + fmtMinutes(b-a) + ')';
@@ -828,6 +867,11 @@ function novedadRow(e, fz){
       break;
     }
     case 'reanudado': detalle = 'Proyecto reanudado'; break;
+    case 'amb_falla': {
+      const issL = ambFallaIssue(e);
+      detalle = 'Falla de ambiente' + (e.ambiente ? ' · ' + e.ambiente : '') + ' — congelado ' + (e.alcance==='parcial' ? 'parcial' : 'total'); iss = issL;
+      estado = e.finFecha ? 'Solucionada el ' + e.finFecha : 'Abierta (' + (e.alcance==='parcial' ? 'parcial: sin meta diaria' : 'total: los días no cuentan') + ')'; break;
+    }
     case 'amb_bloqueado': detalle = 'Bloqueado por ambiente' + (e.ambiente ? ' ' + e.ambiente : ''); hor = ambHorario(e); iss = e.issue || ''; estado = timeToMin(e.horaFin)!=null ? 'Cerrado' : 'Abierto'; break;
     case 'certificado_qa': {
       const cq = e.cq || {};
@@ -849,7 +893,8 @@ function novedadesResumen(p, entries){
   SEG_TIPOS.forEach(t => { const n = entries.filter(e => e.tipo===t.k).length; if(n) rows.push(['  · ' + t.label, n]); });
   const st = entries.filter(e => e.tipo==='stopper');
   rows.push(['Bugs stopper (abiertos / total)', st.filter(e => e.estado!=='resuelto').length + ' / ' + st.length]);
-  rows.push(['Periodos congelado por prioridad', fz.periods], ['Días hábiles congelado', fz.days], ['Días en calendario congelado', fz.calDays]);
+  rows.push(['Periodos congelado por prioridad', fz.periods], ['Días hábiles congelado (prioridad + falla de ambiente total)', fz.days], ['Días en calendario congelado por prioridad', fz.calDays]);
+  rows.push(['Fallas de ambiente que afectaron el proyecto (total / parcial)', fz.env.total.length + ' / ' + fz.env.parcial.length], ['Días hábiles congelado por falla de ambiente (total)', fz.env.total.reduce((t, i) => t + i.dias, 0)]);
   rows.push(['Bloqueos por ambiente', ab.count], ['Tiempo bloqueado por ambiente', ab.minutes ? fmtMinutes(ab.minutes) : '—']);
   return rows;
 }
@@ -874,8 +919,13 @@ function novedadesBrief(entries){
   const fz = freezeInfo(all, ymd(new Date()));
   if(fz.periods){
     const names = Array.from(new Set(n('congelado').map(e => e.prioProyecto).filter(Boolean)));
-    out.push({label:'Congelado', text: 'Por prioridad de ' + (names.join(', ') || 'otro proyecto') + ': ' + pl(fz.periods, 'periodo', 'periodos') + ', ' + pl(fz.days, 'día hábil', 'días hábiles') + (fz.frozen ? ' (sigue congelado)' : '') + '.'});
+    out.push({label:'Congelado', text: 'Por prioridad de ' + (names.join(', ') || 'otro proyecto') + ': ' + pl(fz.periods, 'periodo', 'periodos') + ', ' + pl(fz.prioDays, 'día hábil', 'días hábiles') + (fz.prioFrozen ? ' (sigue congelado)' : '') + '.'});
   }
+  { const ev = fz.env;
+    if(ev.total.length || ev.parcial.length){
+      const dT = ev.total.reduce((t, i) => t + i.dias, 0);
+      out.push({label:'Fallas de ambiente', text: (ev.total.length ? pl(ev.total.length, 'falla en congelado total', 'fallas en congelado total') + ' (' + pl(dT, 'día hábil sin contar', 'días hábiles sin contar') + ')' : '') + (ev.total.length && ev.parcial.length ? ' y ' : '') + (ev.parcial.length ? pl(ev.parcial.length, 'falla en congelado parcial', 'fallas en congelado parcial') : '') + ((ev.totalAbierto || ev.parcialAbierto) ? ' · sigue abierta' : '') + '.'});
+    } }
   const ab = ambBlockInfo(all);
   if(ab.count){
     const iss = Array.from(new Set(n('amb_bloqueado').map(e => String(e.issue||'').trim()).filter(Boolean).map(x => /^https?:\/\//i.test(x) ? 'enlace' : '#' + x.replace(/^#/, ''))));
@@ -2338,7 +2388,7 @@ function projectListRows(list, withDelete){
     const pct = projectProgress(p), so = stopperOpenCount(p.id), fzc = freezeInfo(segs.filter(e => e.projectId===p.id), ymd(new Date()));
     return `<div class="projectcard" data-act="open-project" data-id="${escapeHtml(p.id)}" role="button" tabindex="0">
       <div class="top"><div><h3>${escapeHtml(p.name)}</h3>
-      <div class="meta">${(p.historias||[]).length} HU · cargado ${fmtDate(p.createdAt)} por ${escapeHtml(p.createdBy||'—')}${p.recibidoEn && !p.recibidoAntes ? ' · recibido ' + fmtDay(p.recibidoEn) : ''}${asigInline(p)} ${badgeStatus(p)} ${fzc.frozen ? `<span class="badge badge-parcial"><span class="dot"></span>❄ Congelado · ${escapeHtml(fzc.current.prio||'otra prioridad')}</span>` : ''} ${so ? `<span class="badge ans-incumple"><span class="dot"></span>${so} stopper abierto${so>1?'s':''}</span>` : ''} ${clockBadge(testClock(p, segs.filter(e => e.projectId===p.id), ymd(new Date())))}</div></div>
+      <div class="meta">${(p.historias||[]).length} HU · cargado ${fmtDate(p.createdAt)} por ${escapeHtml(p.createdBy||'—')}${p.recibidoEn && !p.recibidoAntes ? ' · recibido ' + fmtDay(p.recibidoEn) : ''}${asigInline(p)} ${badgeStatus(p)} ${fzc.prioFrozen ? `<span class="badge badge-parcial"><span class="dot"></span>❄ Congelado · ${escapeHtml(fzc.current.prio||'otra prioridad')}</span>` : ''}${fzc.env.totalAbierto ? '<span class="badge badge-parcial"><span class="dot"></span>🧊 Congelado por ambiente</span>' : ''}${fzc.env.parcialAbierto ? '<span class="badge badge-pendiente"><span class="dot"></span>🧊 Falla de ambiente · parcial</span>' : ''} ${so ? `<span class="badge ans-incumple"><span class="dot"></span>${so} stopper abierto${so>1?'s':''}</span>` : ''} ${clockBadge(testClock(p, segs.filter(e => e.projectId===p.id), ymd(new Date())))}</div></div>
       <div class="pct">${fmtPct(pct)}</div></div>
       <div class="progress ${isDone(pct)?'done':''}"><div style="width:${clamp(pct,0,100)}%"></div></div>
       ${withDelete ? `<div class="flexend" style="margin-top:8px;"><button class="btn btn-sm btn-ghost" data-act="del-ask" data-id="${escapeHtml(p.id)}" type="button">🗑 Eliminar</button></div>${delBox(p.id)}` : ''}</div>`;
@@ -2355,7 +2405,8 @@ function closedCard(p){
   const entries = segs.filter(e => e.projectId===p.id), fz = freezeInfo(entries, ymd(new Date())), ab = ambBlockInfo(entries);
   const q = certQuality(p, entries);
   const bits = [entries.length + ' novedad' + (entries.length===1?'':'es')];
-  if(fz.periods) bits.push('❄ ' + fz.days + ' día' + (fz.days===1?'':'s') + ' hábil' + (fz.days===1?'':'es') + ' congelado');
+  if(fz.periods || fz.env.total.length) bits.push('❄ ' + fz.days + ' día' + (fz.days===1?'':'s') + ' hábil' + (fz.days===1?'':'es') + ' congelado');
+  if(fz.env.total.length + fz.env.parcial.length) bits.push('🧊 ' + (fz.env.total.length + fz.env.parcial.length) + ' falla' + ((fz.env.total.length + fz.env.parcial.length)===1?'':'s') + ' de ambiente');
   if(ab.count) bits.push('🖥️ ' + ab.count + ' bloqueo' + (ab.count===1?'':'s') + ' de ambiente' + (ab.minutes ? ' (' + fmtMinutes(ab.minutes) + ')' : ''));
   { const tc = testClock(p, entries, ymd(new Date())); if(tc.plan!=null || tc.used) bits.push('⏱ ' + clockSummary(tc)); }
   if(p.ansPct!=null) bits.push('ANS ' + fmtPct(p.ansPct));
@@ -3036,7 +3087,7 @@ function segFormHtml(p){
     case 'nota': motivoLabel = 'Nota'; break;
   }
   return `<div class="segform">
-    <div class="rowgrid"><div><label class="field-label">Qué pasó</label><select data-f="seg" data-k="tipo">${SEG_TIPOS.filter(x => x.k!=='reactivado' && x.k!=='reanudado').map(x => `<option value="${x.k}" ${f.tipo===x.k?'selected':''}>${x.label}</option>`).join('')}</select></div>
+    <div class="rowgrid"><div><label class="field-label">Qué pasó</label><select data-f="seg" data-k="tipo">${SEG_TIPOS.filter(x => x.k!=='reactivado' && x.k!=='reanudado' && !x.auto).map(x => `<option value="${x.k}" ${f.tipo===x.k?'selected':''}>${x.label}</option>`).join('')}</select></div>
       <div><label class="field-label">Fecha</label><input type="date" data-f="seg" data-k="fecha" value="${escapeHtml(f.fecha)}" /></div></div>
     ${dyn}
     <div><label class="field-label">${motivoLabel}</label><textarea data-f="seg" data-k="texto" rows="2">${escapeHtml(f.texto)}</textarea></div>
@@ -3099,23 +3150,33 @@ function segEntryHtml(e, ro){
       body = 'Horario: ' + hor + (iss ? '\nIssue: ' + iss : '') + (e.texto ? '\n' + esc(e.texto) : '');
       break;
     }
+    case 'amb_falla': {
+      const tot = e.alcance!=='parcial', iss = ambFallaIssue(e), url = ambFallaIssueUrl(e);
+      title = (tot ? '🧊 Congelado total' : '🧊 Congelado parcial') + ' por falla de ambiente' + (e.ambiente ? ' · <strong>' + esc(e.ambiente) + '</strong>' : '');
+      body = (iss ? 'Issue: ' + (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">#' + esc(iss) + '</a>' : '#' + esc(iss)) + '\n' : '')
+        + (e.finFecha ? 'Solucionada el ' + esc(fmtYmd(e.finFecha, {day:'numeric', month:'long'})) + '. El proyecto se descongeló automáticamente.' : (tot ? 'Mientras siga abierta, los días hábiles no cuentan para el plazo de QA ni se exige la meta diaria.' : 'Mientras siga abierta, los días siguen contando pero no se exige la meta diaria.'))
+        + (e.texto ? '\nError: ' + esc(e.texto) : '');
+      break;
+    }
     case 'reanudado': title = 'Proyecto reanudado'; break;
     case 'reactivado': title = 'Reactivado · ' + ref; body = e.critTexto ? esc(e.critTexto) : ''; break;
     case 'comentario': title = 'Comentario · ' + (ref || 'sin HU'); body = (e.critTexto ? '<span class="small">' + esc(e.critTexto) + '</span>\n' : '') + esc(e.texto||''); break;
     default: title = 'Nota';
   }
   const stat = e.tipo==='stopper' ? (e.estado==='resuelto' ? `<span class="badge ans-cumple"><span class="dot"></span>Resuelto${e.resueltoEn ? ' · ' + fmtDate(e.resueltoEn) : ''}</span>` : `<span class="badge ans-incumple"><span class="dot"></span>Abierto</span>`) : (e.tipo==='comentario' && e.estadoCrit ? `<span class="badge ${/recibid/.test(e.estadoCrit) ? 'badge-recibida' : /alcance/.test(e.estadoCrit) ? 'badge-alcance' : /pendiente/.test(e.estadoCrit) ? 'badge-pendiente' : 'badge-excl'}"><span class="dot"></span>${esc((e.crit!=null ? 'Criterio ' : 'HU ') + e.estadoCrit)}</span>` : '');
+  const autoEntry = e.origen==='ambiente' || e.tipo==='amb_falla';
   const resolveBtn = (e.tipo==='stopper' && e.estado!=='resuelto') ? `<button class="btn btn-sm" data-act="seg-resolve" data-id="${esc(e.id)}" type="button">Marcar resuelto</button>` : '';
   const editBtn = `<button class="btn btn-sm btn-ghost" data-act="seg-edit" data-id="${esc(e.id)}" type="button" aria-label="Editar anotación">✏️ Editar</button>`;
   const del = segDel===e.id
     ? `<div class="delbox" data-act="noop"><span>¿Borrar esta anotación? No deshace el cambio de alcance ya aplicado.</span><button class="btn btn-sm btn-primary" style="background:var(--critical);border-color:var(--critical)" data-act="seg-del-yes" data-id="${esc(e.id)}" type="button">Borrar</button><button class="btn btn-sm btn-ghost" data-act="seg-del-cancel" type="button">Cancelar</button></div>`
     : `<button class="btn btn-sm btn-ghost" data-act="seg-del-ask" data-id="${esc(e.id)}" type="button" aria-label="Borrar anotación">🗑</button>`;
-  return `<div class="seg-entry ${t.cls}"><div class="sh"><div><strong style="font-size:13px;">${title}</strong></div><div class="flexrow">${stat}${ro ? '' : resolveBtn + editBtn + del}</div></div>
+  return `<div class="seg-entry ${t.cls}"><div class="sh"><div><strong style="font-size:13px;">${title}</strong></div><div class="flexrow">${stat}${e.tipo==='amb_falla' ? (e.finFecha ? '<span class="badge ans-cumple"><span class="dot"></span>Solucionada</span>' : '<span class="badge ans-incumple"><span class="dot"></span>Abierta</span>') : ''}${ro ? '' : (autoEntry ? (isAdmin() ? del : '') : resolveBtn + editBtn + del)}</div></div>
     ${body.trim() ? `<div class="sb">${body}</div>` : ''}${extra}<div class="sm">${esc(t.label)} · ${esc(e.autor||'—')} · ${fmtDateTime(e.ts)}${e.postCert ? ' · <strong>después de certificar</strong>' : ''}${e.editadoEn ? ' · editado ' + fmtDateTime(e.editadoEn) : ''}</div></div>`;
 }
 function freezeCalendarHtml(fz, todayStr){
   const periods = fz.intervals.map(i => ({d:i.desde, h:i.hasta, incl:false}));
   if(fz.current) periods.push({d:fz.current.desde, h:todayStr, incl:true});
+  (fz.env ? fz.env.total : []).forEach(i => periods.push(i.abierto ? {d:i.desde, h:todayStr, incl:true} : {d:i.desde, h:i.hasta, incl:false}));
   if(!periods.length) return '';
   const inP = s => periods.some(p => s >= p.d && (p.incl ? s <= p.h : s < p.h));
   const first = periods.reduce((m,p) => p.d < m ? p.d : m, periods[0].d);
@@ -3144,19 +3205,21 @@ function segPanel(p){
   const days = []; entries.forEach(e => { let d = days.find(x => x.f===e.fecha); if(!d){ d = {f:e.fecha, items:[]}; days.push(d); } d.items.push(e); });
   const certified = p.status==='certificado';
   const fz = freezeInfo(entries, ymd(new Date()));
-  const prioOf = projects.filter(q => q.id!==p.id).map(q => ({q, f:freezeInfo(segs.filter(e => e.projectId===q.id), ymd(new Date()))})).filter(x => x.f.frozen && x.f.current.prioId===p.id);
+  const prioOf = projects.filter(q => q.id!==p.id).map(q => ({q, f:freezeInfo(segs.filter(e => e.projectId===q.id), ymd(new Date()))})).filter(x => x.f.prioFrozen && x.f.current.prioId===p.id);
   const dd = n => n + ' día' + (n===1 ? '' : 's') + ' hábil' + (n===1 ? '' : 'es');
   const rf = resumeForm;
   const resumeBox = rf ? `<div class="resumebox" data-act="noop"><div><label class="field-label">Fecha en que se reanudó</label><input type="date" data-f="resume" data-k="fecha" value="${escapeHtml(rf.fecha)}" /></div><button class="btn btn-sm btn-primary" data-act="freeze-resume-ok" type="button">Confirmar reanudación</button><button class="btn btn-sm btn-ghost" data-act="freeze-resume-cancel" type="button">Cancelar</button></div>` : '';
-  const fzBanner = fz.frozen
-    ? `<div class="banner banner-warn" style="margin-bottom:12px;justify-content:space-between;flex-wrap:wrap;"><span>❄️ <strong>Proyecto congelado</strong> desde el ${escapeHtml(fmtYmd(fz.current.desde,{day:'numeric',month:'long'}))} por prioridad de <strong>${escapeHtml(fz.current.prio||'otro proyecto')}</strong> · ${dd(fz.current.dias)} en este periodo (${fz.current.calendario} en calendario)${fz.periods>1 ? ` · acumulado: ${dd(fz.days)}` : ''}.</span>${rf ? '' : '<button class="btn btn-sm" data-act="freeze-resume" type="button">Reanudar proyecto</button>'}${resumeBox}</div>`
-    : (fz.periods ? `<div class="banner banner-info" style="margin-bottom:12px;"><span>❄️</span><span>Estuvo congelado ${dd(fz.days)} en ${fz.periods} periodo${fz.periods===1?'':'s'} (${fz.calDays} días en calendario).</span></div>` : '');
+  const fzBanner = fz.prioFrozen
+    ? `<div class="banner banner-warn" style="margin-bottom:12px;justify-content:space-between;flex-wrap:wrap;"><span>❄️ <strong>Proyecto congelado</strong> desde el ${escapeHtml(fmtYmd(fz.current.desde,{day:'numeric',month:'long'}))} por prioridad de <strong>${escapeHtml(fz.current.prio||'otro proyecto')}</strong> · ${dd(fz.current.dias)} en este periodo (${fz.current.calendario} en calendario)${fz.periods>1 ? ` · acumulado: ${dd(fz.prioDays)}` : ''}.</span>${rf ? '' : '<button class="btn btn-sm" data-act="freeze-resume" type="button">Reanudar proyecto</button>'}${resumeBox}</div>`
+    : (fz.periods ? `<div class="banner banner-info" style="margin-bottom:12px;"><span>❄️</span><span>Estuvo congelado ${dd(fz.prioDays)} en ${fz.periods} periodo${fz.periods===1?'':'s'} (${fz.calDays} días en calendario).</span></div>` : '');
+  const ev = fz.env, evAb = ev.total.concat(ev.parcial).filter(i => i.abierto);
+  const envBanner = evAb.length ? `<div class="banner ${ev.totalAbierto ? 'banner-warn' : 'banner-info'}" style="margin-bottom:12px;flex-wrap:wrap;"><span>🧊</span><span><strong>${ev.totalAbierto ? 'Proyecto congelado por falla de ambiente' : 'Falla de ambiente abierta (congelado parcial)'}</strong>: ${evAb.map(i => escapeHtml(i.ambiente || 'ambiente') + (i.issue ? ' · Issue #' + escapeHtml(String(i.issue).replace(/^#/, '')) : '') + ' (' + (i.alcance==='parcial' ? 'parcial' : 'total') + ', desde el ' + escapeHtml(fmtYmd(i.desde, {day:'numeric', month:'short'})) + ')').join(' · ')}. ${ev.totalAbierto ? 'Los días hábiles no cuentan para el plazo de QA ni se exige la meta diaria' : 'Los días siguen contando, pero no se exige la meta diaria'}; el proyecto se descongela solo cuando se solucione${evAb.length>1 ? 'n' : ''} ${evAb.length>1 ? 'todas' : 'la falla'}.</span></div>` : (ev.total.length + ev.parcial.length ? `<div class="banner banner-info" style="margin-bottom:12px;"><span>🧊</span><span>Fallas de ambiente que lo afectaron: <strong>${ev.total.length + ev.parcial.length}</strong>${ev.total.length ? ' · ' + dd(ev.total.reduce((t, i) => t + i.dias, 0)) + ' congelado' : ''}.</span></div>` : '');
   const ab = ambBlockInfo(entries);
   const ambBanner = ab.count ? `<div class="banner banner-info" style="margin-bottom:12px;"><span>🖥️</span><span>Bloqueos por ambiente: <strong>${ab.count}</strong>${ab.minutes ? ' · ' + fmtMinutes(ab.minutes) + ' en total' : ''}${ab.open ? ' · ' + ab.open + ' sin hora fin (sigue' + (ab.open>1?'n':'') + ' abierto' + (ab.open>1?'s':'') + ')' : ''}.</span></div>` : '';
-  const fzCal = fz.periods ? freezeCalendarHtml(fz, ymd(new Date())) : '';
+  const fzCal = (fz.periods || fz.env.total.length) ? freezeCalendarHtml(fz, ymd(new Date())) : '';
   const prioBanner = prioOf.length ? `<div class="banner banner-info" style="margin-bottom:12px;"><span>⚡</span><span>Este proyecto es la prioridad por la que se congeló: ${prioOf.map(x => '<strong>' + escapeHtml(x.q.name) + '</strong> (desde ' + escapeHtml(fmtYmd(x.f.current.desde,{day:'numeric',month:'short'})) + ')').join(', ')}.</span></div>` : '';
   return `<div class="panel"><div class="panel-head"><div><h2>Seguimiento diario</h2><p class="hint">Registra bugs stopper, cambios de alcance (HU nuevas, criterios nuevos o actualizados), lo que se desistió y lo que quedó como no aplicable.</p></div></div>
-    ${fzBanner}${fzCal}${prioBanner}${ambBanner}
+    ${fzBanner}${envBanner}${fzCal}${prioBanner}${ambBanner}
     ${open ? `<div class="banner banner-bad" style="margin-bottom:12px;"><span>⛔</span><span><strong>${open} bug${open>1?'s':''} stopper abierto${open>1?'s':''}</strong> en este proyecto.</span></div>` : ''}
     ${isClosed(p) ? `<div class="banner banner-info" style="margin-bottom:12px;"><span>ℹ️</span><span>Este proyecto está cerrado (pestaña Cerrados). Los cambios que registres quedan marcados como “después de certificar”; si cambia el alcance y hay que volver a probar, usa “${certified ? 'Reabrir certificación' : 'Reabrir proyecto'}”.</span></div>` : ''}
     ${segFormHtml(p)}
@@ -3338,7 +3401,15 @@ function analystProjects(a){
 }
 function frozenOn(p, d){
   const fi = freezeInfo(segs.filter(e => e.projectId===p.id), d);
-  return fi.intervals.some(i => d >= i.desde && d < i.hasta) || !!(fi.current && d >= fi.current.desde);
+  return fi.intervals.some(i => d >= i.desde && d < i.hasta) || !!(fi.current && d >= fi.current.desde) || fi.env.total.some(i => envCubre(i, d)) || fi.env.parcial.some(i => envCubre(i, d));
+}
+/* Motivo por el que un proyecto no exige la meta ese día: 'prioridad', 'ambiente_total' o 'ambiente_parcial' ('' si la exige). */
+function exentoMotivo(p, d){
+  const fi = freezeInfo(segs.filter(e => e.projectId===p.id), d);
+  if(fi.intervals.some(i => d >= i.desde && d < i.hasta) || (fi.current && d >= fi.current.desde)) return 'prioridad';
+  if(fi.env.total.some(i => envCubre(i, d))) return 'ambiente_total';
+  if(fi.env.parcial.some(i => envCubre(i, d))) return 'ambiente_parcial';
+  return '';
 }
 /* ¿Ese día el proyecto estaba en la etapa de pruebas? Recibido en QA, ya iniciadas las pruebas y sin cerrar (congelado o no). */
 function inTestingWindow(p, d){
@@ -3359,7 +3430,7 @@ function metaOf(a, date){
   if(date > today){ r.k = 'futuro'; return r; }
   if(!isBizDay(date)){ r.k = 'libre'; return r; }
   analystProjects(a).forEach(p => { if(activeOnDay(p, date)) (p.azureTest ? r.act : r.noAz).push(p); });
-  r.fz = frozenProjectsOn(a, date);
+  r.fz = frozenProjectsOn(a, date); r.fzm = r.fz.map(p => exentoMotivo(p, date));
   if(!r.act.length) r.k = r.noAz.length ? 'sin_azure' : (r.fz.length ? 'congelado' : 'sin_proyecto');
   else if(c.tot >= CASOS_META) r.k = 'cumple';
   else r.k = date===today ? 'en_curso' : 'incumple';
@@ -3372,7 +3443,11 @@ function metaBadge(m, short){
     case 'incumple': return `<span class="badge ans-incumple"><span class="dot"></span>${short ? '✗ ' + m.c.tot : '✗ Bajo la meta · ' + m.c.tot + ' de ' + CASOS_META}</span>`;
     case 'en_curso': return `<span class="badge badge-parcial"><span class="dot"></span>${short ? m.c.tot + ' · faltan ' + falta : 'En curso · ' + m.c.tot + ' de ' + CASOS_META + ' (faltan ' + falta + ')'}</span>`;
     case 'sin_azure': return `<span class="badge badge-pendiente" title="El proyecto en pruebas no tiene un plan de Azure Test Plans vinculado"><span class="dot"></span>${short ? 'Sin plan Azure' : 'Sin plan de Azure vinculado'}</span>`;
-    case 'congelado': return `<span class="badge badge-pendiente" title="${esc2(m.fz.map(p => p.name).join(', '))} está congelado por la prioridad de otro proyecto: no se exige la meta"><span class="dot"></span>${short ? '❄ Congelado' : '❄ Proyecto congelado · no se exige la meta'}</span>`;
+    case 'congelado': {
+      const amb = m.fzm && m.fzm.length && m.fzm.every(x => x.indexOf('ambiente')===0), names = esc2(m.fz.map(p => p.name).join(', '));
+      return amb ? `<span class="badge badge-pendiente" title="${names}: falla de ambiente abierta; no se exige la meta"><span class="dot"></span>${short ? '🧊 Falla de ambiente' : '🧊 Falla de ambiente · no se exige la meta'}</span>`
+        : `<span class="badge badge-pendiente" title="${names} está congelado o tiene una falla de ambiente: no se exige la meta"><span class="dot"></span>${short ? '❄ Congelado' : '❄ Proyecto congelado · no se exige la meta'}</span>`;
+    }
     case 'sin_proyecto': return `<span class="badge badge-pendiente"><span class="dot"></span>${short ? '—' : 'Sin proyecto en pruebas'}</span>`;
     case 'libre': return `<span class="badge badge-pendiente"><span class="dot"></span>${short ? '—' : 'Día no hábil'}</span>`;
     default: return '<span class="small">—</span>';
@@ -3458,7 +3533,7 @@ function bitTeamHtml(){
   const body = rows.map(r => {
     const s = r.st, tp = s.prueba + s.bloqueado;
     const motivo = Object.entries(s.motivos).sort((x,y) => y[1]-x[1]).slice(0,2).map(([k,v]) => k + ' (' + v + ' h)').join(', ');
-    const pbtn = (p, fz) => `<button type="button" class="namebtn" data-act="open-project" data-id="${esc2(p.id)}">${fz ? '❄ ' : ''}${esc2(p.name)}</button>` + (fz ? ' <span class="small">(congelado)</span>' : '');
+    const pbtn = (p, fz) => { const mo = fz ? exentoMotivo(p, ymd(new Date())) : '', amb = mo.indexOf('ambiente')===0; return `<button type="button" class="namebtn" data-act="open-project" data-id="${esc2(p.id)}">${fz ? (amb ? '🧊 ' : '❄ ') : ''}${esc2(p.name)}</button>` + (fz ? ' <span class="small">(' + (mo==='ambiente_parcial' ? 'falla de ambiente · parcial' : mo==='ambiente_total' ? 'falla de ambiente · congelado' : 'congelado') + ')</span>' : ''); };
     const pnames = (r.pr.length || r.fz.length) ? r.pr.map(p => pbtn(p, false)).concat(r.fz.map(p => pbtn(p, true))).join(', ') : '<span class="small">—</span>';
     return `<tr><td data-label="Analista"><button type="button" class="namebtn" data-act="bit-open-analyst" data-id="${esc2(r.a.id)}">${esc2(r.a.name)}</button>${window.__me && !r.a.userId ? '<div class="small">sin usuario vinculado</div>' : ''}</td>
       <td data-label="En pruebas hoy">${pnames}${r.a.userId ? '<div style="margin-top:4px;">' + loadBadge(r.a) + '</div>' : ''}</td>
@@ -3485,7 +3560,7 @@ function bitTeamHtml(){
 function casosDayHtml(a){
   const m = metaOf(a, bit.date), c = m.c;
   const msg = !a.userId ? 'Esta ficha no está vinculada a un usuario: los casos de Azure se cuentan por usuario.'
-    : m.k==='congelado' ? 'Su proyecto está congelado por la prioridad de otro proyecto: sigue visible en su bandeja, pero no se exige la meta de casos.'
+    : m.k==='congelado' ? (m.fzm && m.fzm.length && m.fzm.every(x => x.indexOf('ambiente')===0) ? 'Su proyecto tiene una falla de ambiente abierta: sigue visible en su bandeja, pero no se exige la meta de casos mientras dure.' : 'Su proyecto está congelado por la prioridad de otro proyecto o por una falla de ambiente: sigue visible en su bandeja, pero no se exige la meta de casos.')
     : m.k==='sin_azure' ? 'Tiene proyecto en pruebas pero sin plan de Azure Test Plans vinculado: vincúlalo en el proyecto para medir los casos.'
     : (!c.tot ? (m.k==='libre' ? 'Día no hábil.' : m.k==='futuro' ? '' : 'No se registraron casos ejecutados en Azure este día.') : '');
   const rows = c.rows.map(r => `<tr><td data-label="Proyecto">${r.p ? `<button type="button" class="namebtn" data-act="open-project" data-id="${esc2(r.pid)}">${esc2(r.name)}</button>` : esc2(r.name)}${r.ayuda ? ' <span class="badge badge-parcial"><span class="dot"></span>Apoyo</span>' : ''}</td><td class="num" data-label="Exitosos">${r.ok}</td><td class="num" data-label="Fallidos">${r.fail}</td><td class="num" data-label="Bloqueados">${r.block}</td><td class="num" data-label="Total"><strong>${r.tot}</strong></td></tr>`).join('');
@@ -3523,7 +3598,7 @@ function analystProjectsHtml(a){
     const chips = g==='En pruebas' && p.azureTest ? `<div class="flexrow" style="gap:6px;margin-top:6px;">${last7.slice().reverse().map(d => `<span class="chipcase ${perDay(d) ? 'on' : ''}" title="${esc2(fmtYmd(d))}">${esc2(fmtYmd(d, {weekday:'short', day:'numeric'}))}: <strong>${perDay(d)}</strong></span>`).join('')}</div>` : '';
     const fin = planEnd(toYmdLocal(p.testStart), p.diasPlan);
     const fechas = g==='Próximos a probar' ? (p.testStart ? 'Inicia pruebas ' + fmtDay(toYmdLocal(p.testStart)) : (isReceived(p) ? 'Recibido, sin fecha de inicio' : 'En backlog de QA'))
-      : g==='Cerrados' ? 'Cerrado ' + (closedAt(p) ? fmtDate(closedAt(p)) : '') : 'Pruebas desde ' + (p.testStart ? fmtDay(toYmdLocal(p.testStart)) : '—') + (fin ? ' · fin planeado ' + fmtDay(fin) : '') + (frozenOn(p, today) ? ' · ❄ Congelado por prioridad de otro proyecto' : '');
+      : g==='Cerrados' ? 'Cerrado ' + (closedAt(p) ? fmtDate(closedAt(p)) : '') : 'Pruebas desde ' + (p.testStart ? fmtDay(toYmdLocal(p.testStart)) : '—') + (fin ? ' · fin planeado ' + fmtDay(fin) : '') + (frozenOn(p, today) ? (exentoMotivo(p, today).indexOf('ambiente')===0 ? ' · 🧊 Falla de ambiente abierta' : ' · ❄ Congelado por prioridad de otro proyecto') : '');
     return `<div class="projectcard" data-act="open-project" data-id="${esc2(p.id)}" role="button" tabindex="0"><div class="top"><div><h3>${esc2(p.name)}</h3><div class="meta">${esc2(fechas)} ${badgeStatus(p)}</div></div><div class="pct">${fmtPct(pct)}</div></div>
       <div class="progress ${isDone(pct)?'done':''}"><div style="width:${clamp(pct,0,100)}%"></div></div>
       <div class="small" style="margin-top:6px;">${q ? 'QA certificado <strong>' + fmtPct(q.cert) + '</strong> · probado ' + (q.ok + q.fail) : 'Sin avance de pruebas registrado'}${p.azureTest ? ' · casos ejecutados por ' + esc2(a.name.split(' ')[0]) + ': <strong>' + totalP + '</strong> · creados: <strong>' + totalC + '</strong>' : (g==='En pruebas' ? ' · <span style="color:var(--warn-ink)">sin plan de Azure vinculado</span>' : '')}</div>${chips}</div>`;
@@ -4229,7 +4304,8 @@ function buildReportPdf(JsPDF, p){
 
   section('Resumen ejecutivo');
   let resumen = 'El proyecto "' + p.name + '" se cargó el ' + dLong(cargadoYmd) + ', se recibió en QA el ' + dLong(startYmd) + (testYmd!==startYmd ? ', las pruebas iniciaron el ' + dLong(testYmd) : '') + ' y se cerró el ' + dLong(endYmd) + ', tras ' + plural(bizDays, 'día hábil', 'días hábiles') + ' de ejecución (' + plural(calDays, 'día', 'días') + ' calendario)';
-  if(fz.periods) resumen += ', de los cuales ' + plural(fz.days, 'día hábil estuvo', 'días hábiles estuvo') + ' congelado por prioridad de otros proyectos';
+  if(fz.periods) resumen += ', de los cuales ' + plural(fz.prioDays, 'día hábil estuvo', 'días hábiles estuvo') + ' congelado por prioridad de otros proyectos';
+  { const dT = fz.env.total.reduce((t, i) => t + i.dias, 0); if(dT) resumen += (fz.periods ? ' y ' : ', de los cuales ') + plural(dT, 'día hábil estuvo', 'días hábiles estuvo') + ' congelado por fallas de ambiente'; }
   { const tc = testClock(p, entries, ymd(new Date())); if(tc.plan!=null) resumen += '. Se habían planeado ' + plural(tc.plan, 'día hábil', 'días hábiles') + ' de pruebas y se usaron ' + tc.used + (tc.over ? ' (' + plural(tc.over, 'día', 'días') + ' por encima del plan)' : (tc.remaining>0 ? ' (' + plural(tc.remaining, 'día', 'días') + ' antes de lo planeado)' : ' (dentro del plan)')); }
   resumen += '. El requerimiento original del dueño del proyecto era de ' + plural(al.iniHU, 'historia de usuario', 'historias de usuario') + (al.huNuevas || al.crAgregados || al.huExcl || al.crExcl ? '; con los cambios de alcance y ajustes el proyecto se certificó sobre ' + plural(al.vigHU, 'historia de usuario', 'historias de usuario') + ' y ' + plural(al.vigCr, 'criterio', 'criterios') + '' : ' y el alcance no cambió durante la ejecución') + '. Se recibió con una entrega del ' + fmtPct(entrega) + ' del alcance final.';
   if(q.pct != null) resumen += ' Con ' + plural(q.bugs, 'bug', 'bugs') + ' sobre ' + q.base + ' ' + q.basis + ', el desarrollo obtuvo una calificación de certificación del ' + fmtPct(q.pct) + (idx ? ' y un índice de calidad ' + idx.label : '') + '.';
@@ -4355,6 +4431,9 @@ let ambBusy = false;                     // un cambio de estado en curso
 let ambRowEdit = null, ambRowDel = null; // edición de filas del catálogo (administrador)
 let ambSiForm = null;                    // formulario de descripción al marcar una falla: {h, r, txt}
 let ambDupBusy = false;                  // creando los ambientes DEV
+let ambProyList = null, ambProyLoading = false;   // proyectos que se pueden marcar como afectados por una falla: [{id, name, analista}] (los entrega el servidor)
+let ambAddForm = null;                   // agregar proyectos a una falla ya abierta: {k, proy:[], q:'', otro:''}
+let ambAfBusy = false;                   // guardando cambios de proyectos afectados
 
 /* ---------- QA / DEV: qué ambientes ve cada perfil y cuál se está mostrando ---------- */
 function ambEnvs(){ const r = ROLE(); return r==='ambientes_dev' ? ['dev'] : r==='admin' ? ['qa','dev'] : ['qa']; }
@@ -4435,13 +4514,13 @@ async function ambImportFile(file){
 }
 
 /* ---------- cambio de estado (equivale a editar la columna C en Sheets) ---------- */
-async function ambSetEstado(hojaId, rk, nuevo, descripcion){
+async function ambSetEstado(hojaId, rk, nuevo, descripcion, proyectos){
   const h0 = ambHojas.find(x => x.id===hojaId), row0 = h0 && h0.rows[rk];
   if(row0 && ambTransicion(row0.est, nuevo).abre && !descripcion){   /* una falla nueva pide primero la descripción del error: es la que se escribe en el Issue de Azure */
-    ambSiForm = { h:hojaId, r:rk, txt:'' }; openDetails.add('ambsi'); render();
+    ambSiForm = { h:hojaId, r:rk, txt:'', proy:[], q:'', otro:'' }; openDetails.add('ambsi'); ambProyLoad(true); render();
     setTimeout(() => { const t = document.getElementById('ambSiTxt'); if(t) t.focus(); }, 0); return;
   }
-  if(ambNS) return ambSetEstadoSrv(hojaId, rk, nuevo, descripcion);
+  if(ambNS) return ambSetEstadoSrv(hojaId, rk, nuevo, descripcion, proyectos);
   const h = h0; if(!h) return;
   const row = row0; if(!row) return;
   const old = row.est, t = ambTransicion(old, nuevo);
@@ -4478,17 +4557,19 @@ function ambResultMsg(r){
   else if(r.issueEstado==='sin_config') m += ' · Azure sin configurar: ' + (cierra ? 'cierra' : 'crea') + ' el Issue a mano';
   else if(r.issueEstado==='sin_issue') m += ' · no tenía Issue asociado';
   else if(r.issueEstado==='error') w.push(cierra ? 'no se pudo cerrar el Issue' : 'no se pudo crear el Issue');
+  if(r.afectados) m += ' · ' + r.afectados + ' proyecto' + (r.afectados===1?'':'s') + ' marcado' + (r.afectados===1?'':'s') + ' como afectado' + (r.afectados===1?'':'s');
+  if(r.descongelados) m += ' · ' + r.descongelados + ' proyecto' + (r.descongelados===1?'':'s') + ' descongelado' + (r.descongelados===1?'':'s');
   if(r.correoEstado==='ok') m += r.cola ? ' · correo en cola (sale en máx. 1 minuto)' : ' · correo enviado';
   else if(r.correoEstado==='sin_config') m += ' · correo sin configurar: cópialo a mano';
   else if(r.correoEstado==='error') w.push('no se pudo enviar el correo');
   return w.length ? m + ' · ⚠ ' + w.join(' y ') + (r.errores && r.errores.length ? ' — ' + r.errores.join(' · ') : '') + ' (puedes reintentar en el incidente o el histórico)' : m;
 }
-async function ambSetEstadoSrv(hojaId, rk, nuevo, descripcion){
+async function ambSetEstadoSrv(hojaId, rk, nuevo, descripcion, proyectos){
   if(ambBusy){ toast('Espera un momento: se está procesando otro cambio.'); render(); return; }
   const h = ambHojas.find(x => x.id===hojaId), row = h && h.rows[rk]; if(!row || String(row.est||'')===String(nuevo||'')){ return; }
   ambBusy = true; toast(ambIsSI(nuevo) ? 'Registrando la falla: creando el Issue y enviando el correo…' : 'Guardando…'); render();
   try{
-    const r = await ambNS.marcar(hojaId, rk, nuevo, descripcion || '');
+    const r = await ambNS.marcar(hojaId, rk, nuevo, descripcion || '', proyectos || []);
     if(r.accion==='abre'){ openDetails.add('ambinc:' + hojaId + '|' + rk); ambNotice = null; ambSiForm = null; }
     else if(r.accion==='cierra'){ ambNotice = (r.correoEstado==='ok' && r.issueEstado!=='error' && r.issueEstado!=='sin_config') ? null : {id: r.recId}; }
     toast(ambResultMsg(r));
@@ -4500,7 +4581,7 @@ async function ambSiOk(){
   const f = ambSiForm; if(!f) return;
   const txt = String(f.txt||'').trim();
   if(txt.length < 5){ toast('Describe el error (cómo se presenta, qué ves o qué mensaje sale): esa descripción es la que se escribe en el Issue de Azure DevOps.'); return; }
-  await ambSetEstado(f.h, f.r, 'SI', txt);
+  await ambSetEstado(f.h, f.r, 'SI', txt, (f.proy||[]).map(x => ({id:x.id||'', nombre:x.nombre, alcance:x.alcance})));
   if(ambSiForm && !ambBusy && !ambHojas.some(h => h.id===f.h && h.rows[f.r] && ambIsSI(h.rows[f.r].est))) { /* falló: se deja el formulario para reintentar */ }
   else ambSiForm = null;
   render();
@@ -4723,6 +4804,11 @@ async function ambDuplicarDev(){
 function ambClick(act, el){
   switch(act){
     case 'amb-env': if(ambEnvs().indexOf(el.dataset.e)>=0){ ambEnv = el.dataset.e; ambTab = null; ambCfgDraft = null; ambHistSel = new Set(); ambHistDel = null; ambRowEdit = null; ambRowDel = null; ambNotice = null; ambSiForm = null; ambFilter = { q:'', solo:'todos' }; ambApply(); render(); window.scrollTo(0, 0); } break;
+    case 'amb-py-add': case 'amb-py-otro': case 'amb-py-del': ambPyClick(act, el); break;
+    case 'amb-af-add': ambAddForm = {k:el.dataset.k, proy:[], q:'', otro:''}; openDetails.add('ambinc:' + el.dataset.k); ambProyLoad(true); render(); break;
+    case 'amb-af-cancel': ambAddForm = null; render(); break;
+    case 'amb-af-save': ambAfSave(el.dataset.k); break;
+    case 'amb-af-del': ambAfectadosCall({recId:el.dataset.rec, accion:'quitar', key:el.dataset.key}, 'Proyecto quitado de la falla.'); break;
     case 'amb-si-ok': ambSiOk(); break;
     case 'amb-si-cancel': ambSiForm = null; render(); break;
     case 'amb-dup-dev': ambDuplicarDev(); break;
@@ -4760,6 +4846,8 @@ function ambInput(f, el){
     case 'ambQ': ambFilter.q = el.value; render(); break;
     case 'ambTestTo': ambTestTo = el.value; break;
     case 'ambSiTxt': if(ambSiForm) ambSiForm.txt = el.value; break;
+    case 'ambPyQ': { const st = ambPyState(el.dataset.s); if(st){ st.q = el.value; const box = document.getElementById('pyres-' + el.dataset.s); if(box){ const taken = el.dataset.s==='add' && ambAddForm ? new Set(((ambFindInc(ambAddForm.k)||{}).rec||{}).afectados ? ambFindInc(ambAddForm.k).rec.afectados.map(x => x.key) : []) : null; box.innerHTML = ambPyResults(el.dataset.s, taken); } } break; }
+    case 'ambPyOtro': { const st = ambPyState(el.dataset.s); if(st) st.otro = el.value; break; }
     case 'ambRowF': if(ambRowEdit) ambRowEdit.c[Number(el.dataset.i)] = el.value; break;
     case 'ambCfg': ambCfgSet(el.dataset.k, el.dataset.num ? Number(el.value) : el.value); break;
   }
@@ -4768,6 +4856,8 @@ function ambChange(f, el){
   switch(f){
     case 'ambEst': ambSetEstado(el.dataset.h, el.dataset.r, el.value); break;
     case 'ambIssue': ambSetIssue(el.dataset.k, el.value); break;
+    case 'ambPyAlc': { const st = ambPyState(el.dataset.s), it = st && st.proy.find(x => x.key===el.dataset.key); if(it) it.alcance = el.value==='parcial' ? 'parcial' : 'total'; break; }
+    case 'ambAfAlc': ambAfectadosCall({recId:el.dataset.rec, accion:'alcance', key:el.dataset.key, alcance:el.value}, 'Alcance actualizado.'); break;
   }
 }
 
@@ -4820,17 +4910,90 @@ function ambIncidentCard(i){
   const recInfo = autoRec ? `<div class="small" style="margin:6px 0;">⏰ Recordatorio automático cada ${ambCfg.horasRecordatorio} h mientras siga abierto · último aviso: ${fmtDateTime(i.aviso)}${i.rec && i.rec.nRec ? ' · enviados: ' + i.rec.nRec : ''}.</div>` : '';
   return `<details class="incbox ${i.vencido ? 'due' : ''}" data-key="${escapeHtml(key)}" ${openDetails.has(key) ? 'open' : ''}>
     <summary><span class="inc-title"><b>${escapeHtml(i.hoja)}</b> · ${escapeHtml(i.detalle.length > 90 ? i.detalle.slice(0, 90) + '…' : i.detalle)}</span>
-      <span class="inc-badges"><span class="badge ans-incumple"><span class="dot"></span>Abierto · ${i.horas >= 48 ? Math.floor(i.horas/24) + ' d' : Math.floor(i.horas) + ' h'}</span>${i.vencido ? `<span class="badge badge-parcial"><span class="dot"></span>⏰ Recordatorio pendiente</span>` : ''}${auto && i.rec && (i.rec.issueEstado==='error' || i.rec.correoEstado==='error') ? `<span class="badge badge-parcial"><span class="dot"></span>⚠ Envío pendiente</span>` : ''}<span class="badge ${issue ? 'badge-recibida' : 'badge-pendiente'}"><span class="dot"></span>${issue ? 'Issue #' + escapeHtml(issue) : 'Sin Issue'}</span></span></summary>
+      <span class="inc-badges"><span class="badge ans-incumple"><span class="dot"></span>Abierto · ${i.horas >= 48 ? Math.floor(i.horas/24) + ' d' : Math.floor(i.horas) + ' h'}</span>${i.rec && (i.rec.afectados||[]).length ? `<span class="badge badge-parcial"><span class="dot"></span>🧊 ${i.rec.afectados.length} proyecto${i.rec.afectados.length===1?'':'s'}</span>` : ''}${i.vencido ? `<span class="badge badge-parcial"><span class="dot"></span>⏰ Recordatorio pendiente</span>` : ''}${auto && i.rec && (i.rec.issueEstado==='error' || i.rec.correoEstado==='error') ? `<span class="badge badge-parcial"><span class="dot"></span>⚠ Envío pendiente</span>` : ''}<span class="badge ${issue ? 'badge-recibida' : 'badge-pendiente'}"><span class="dot"></span>${issue ? 'Issue #' + escapeHtml(issue) : 'Sin Issue'}</span></span></summary>
     <div class="incbody">
       <div class="small">Detectado ${fmtDateTime(i.inicio)} · responsable: ${escapeHtml(ambAsignado(ambCfg, i.hoja) || '—')} · para cerrarlo, cambia el estado a NO (o intermitente) en la pestaña ${escapeHtml(i.hoja)}.</div>
       ${i.rec && i.rec.descError ? `<div class="small" style="margin-top:6px;"><b>Descripción del error:</b> ${escapeHtml(i.rec.descError)}</div>` : ''}
       ${issue ? `<div class="small" style="margin-top:6px;"><b>Issue en Azure DevOps:</b> ${ambIssueA(issue, i.rec && i.rec.issueUrl)}</div>` : ''}
       ${auto ? ambEnvioBlock(i.rec) + recInfo : ''}
+      ${auto && i.rec && ambPuedeAfectar() ? ambAfectadosBlock(i) : (auto && i.rec && (i.rec.afectados||[]).length ? ambAfectadosBlock(i) : '')}
       <div class="rowgrid" style="margin-top:10px;"><div><label class="field-label" for="iss-${escapeHtml(k)}">N.º del Issue en Azure DevOps</label>
         <input type="text" inputmode="numeric" id="iss-${escapeHtml(k)}" data-f="ambIssue" data-k="${escapeHtml(k)}" value="${escapeHtml(issue)}" placeholder="Ej. 70628" style="max-width:200px;" />
         <div class="small" style="margin-top:4px;">${auto ? 'Se llena solo al crear el Issue; corrígelo aquí si hace falta.' : 'Créalo con los datos de abajo y anota aquí su número: se incluye en el correo y en el cierre.'}</div></div></div>
       ${auto ? `<details style="margin-top:10px;" data-key="${escapeHtml(mkey)}" ${openDetails.has(mkey) ? 'open' : ''}><summary class="small" style="cursor:pointer;">Hacerlo a mano (copiar datos y correo)</summary>${manual}</details>` : manual}
     </div></details>`;
+}
+/* ---------- proyectos afectados por una falla (congelado total / parcial) ---------- */
+function ambPuedeAfectar(){ return !!ambNS && ['admin','analista','ambientes','ambientes_dev'].indexOf(ROLE())>=0; }
+async function ambProyLoad(force){
+  if(!ambPuedeAfectar() || ambProyLoading || (ambProyList && !force)) return;
+  ambProyLoading = true;
+  try{ const r = await ambNS.proyectos(); ambProyList = (r && r.proyectos) || []; }catch(e){ console.error(e); ambProyList = []; }
+  ambProyLoading = false; render();
+}
+const ambNorm = s => String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();
+const ambOtroKey = n => 'otro:' + ambNorm(n).replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60);
+function ambPyState(sc){ return sc==='si' ? ambSiForm : ambAddForm; }
+/* Resultados de la búsqueda (se redibujan solos al escribir, sin perder el foco). */
+function ambPyResults(sc, taken){
+  const st = ambPyState(sc); if(!st) return '';
+  if(!ambProyList) return '<div class="small">Cargando proyectos…</div>';
+  const q = ambNorm(st.q).trim(), used = new Set((st.proy||[]).map(x => x.key).concat(Array.from(taken||[])));
+  const all = ambProyList.filter(p => !used.has(p.id) && (!q || ambNorm(p.name).indexOf(q)>=0 || ambNorm(p.analista).indexOf(q)>=0));
+  if(!all.length) return '<div class="small">' + (ambProyList.length ? (q ? 'Ningún proyecto coincide con la búsqueda.' : 'Ya elegiste todos los proyectos disponibles.') : (ROLE()==='analista' ? 'No tienes proyectos en pruebas.' : 'No hay proyectos en pruebas.')) + '</div>';
+  return all.slice(0, 8).map(p => `<button type="button" class="btn btn-sm pyopt" data-act="amb-py-add" data-s="${sc}" data-id="${escapeHtml(p.id)}">+ ${escapeHtml(p.name)}${p.analista ? ' <span class="small">· ' + escapeHtml(p.analista) + '</span>' : ''}</button>`).join('') + (all.length>8 ? '<div class="small">… y ' + (all.length-8) + ' más: escribe para filtrar.</div>' : '');
+}
+function ambPySelected(sc){
+  const st = ambPyState(sc); if(!st || !(st.proy||[]).length) return '<div class="small" style="margin-bottom:6px;">Ninguno elegido todavía (puedes dejarlo vacío y agregarlos después desde el incidente).</div>';
+  return st.proy.map(x => `<div class="pyrow"><span class="pyname"><b>${escapeHtml(x.nombre)}</b>${x.id ? '' : ' <span class="small">· fuera de QUQI</span>'}</span>
+    <select data-f="ambPyAlc" data-s="${sc}" data-key="${escapeHtml(x.key)}" aria-label="Alcance del congelado"><option value="total" ${x.alcance==='total'?'selected':''}>Congelado total</option><option value="parcial" ${x.alcance==='parcial'?'selected':''}>Congelado parcial</option></select>
+    <button type="button" class="btn btn-sm btn-ghost" data-act="amb-py-del" data-s="${sc}" data-key="${escapeHtml(x.key)}" aria-label="Quitar">✕</button></div>`).join('');
+}
+function ambPyPicker(sc, taken){
+  const st = ambPyState(sc); if(!st) return '';
+  return `<div class="pybox"><div class="field-label">Proyectos que bloquea esta falla <span class="small">(opcional)</span></div>
+    <p class="small" style="margin:2px 0 8px;"><b>Congelado total</b>: no se puede probar nada; los días hábiles no cuentan para el plazo de QA y no se exige la meta diaria. <b>Congelado parcial</b>: se puede probar algo más; los días siguen contando, pero no se exige la meta diaria. Cuando la falla se solucione, los proyectos se descongelan solos.</p>
+    <div id="pysel-${sc}">${ambPySelected(sc)}</div>
+    <input type="text" data-f="ambPyQ" data-s="${sc}" value="${escapeHtml(st.q||'')}" placeholder="Buscar proyecto o analista…" aria-label="Buscar proyecto" style="width:100%;margin-top:6px;" autocomplete="off" />
+    <div id="pyres-${sc}" class="pyres">${ambPyResults(sc, taken)}</div>
+    <div class="flexrow" style="margin-top:8px;"><input type="text" data-f="ambPyOtro" data-s="${sc}" value="${escapeHtml(st.otro||'')}" placeholder="Otro proyecto (no está en QUQI): escribe el nombre" maxlength="120" aria-label="Otro proyecto" style="flex:1;min-width:200px;" />
+      <button type="button" class="btn btn-sm" data-act="amb-py-otro" data-s="${sc}">Agregar «otro»</button></div></div>`;
+}
+/* Proyectos afectados de un incidente abierto: ver, cambiar total/parcial, quitar o agregar. */
+function ambAfectadosBlock(i){
+  const rec = i.rec, lista = rec.afectados || [], puede = ambPuedeAfectar(), k = ambIncKey(i);
+  if(puede) ambProyLoad();
+  const mio = x => ROLE()!=='analista' || !x.projectId || (ambProyList && ambProyList.some(p => p.id===x.projectId));
+  const rows = lista.map(x => { const ed = puede && mio(x);
+    return `<div class="pyrow"><span class="pyname"><b>${escapeHtml(x.nombre)}</b>${x.projectId ? '' : ' <span class="small">· fuera de QUQI</span>'}<span class="small"> · ${escapeHtml(x.por||'')}</span></span>
+      ${ed ? `<select data-f="ambAfAlc" data-rec="${escapeHtml(rec.id)}" data-key="${escapeHtml(x.key)}" aria-label="Alcance del congelado" ${ambAfBusy ? 'disabled' : ''}><option value="total" ${x.alcance!=='parcial'?'selected':''}>Congelado total</option><option value="parcial" ${x.alcance==='parcial'?'selected':''}>Congelado parcial</option></select>
+        <button type="button" class="btn btn-sm btn-ghost" data-act="amb-af-del" data-rec="${escapeHtml(rec.id)}" data-key="${escapeHtml(x.key)}" title="Quitar (úsalo si se marcó por error: se borra su anotación en el seguimiento)" aria-label="Quitar" ${ambAfBusy ? 'disabled' : ''}>✕</button>`
+        : `<span class="badge ${x.alcance==='parcial' ? 'badge-pendiente' : 'badge-parcial'}"><span class="dot"></span>${x.alcance==='parcial' ? 'Parcial' : 'Total'}</span>`}</div>`; }).join('');
+  const f = ambAddForm && ambAddForm.k===k ? ambAddForm : null;
+  const add = !puede ? '' : f
+    ? ambPyPicker('add', new Set(lista.map(x => x.key))) + `<div class="flexrow" style="margin-top:8px;"><button type="button" class="btn btn-sm btn-primary" data-act="amb-af-save" data-k="${escapeHtml(k)}" ${ambAfBusy || !(f.proy||[]).length ? 'disabled' : ''}>Marcar proyectos</button><button type="button" class="btn btn-sm btn-ghost" data-act="amb-af-cancel">Cancelar</button></div>`
+    : `<button type="button" class="btn btn-sm" data-act="amb-af-add" data-k="${escapeHtml(k)}">➕ Agregar proyectos afectados</button>`;
+  return `<div class="ambsec"><div class="ambsec-h">🧊 Proyectos afectados</div>${rows || '<div class="small" style="margin-bottom:6px;">Ningún proyecto marcado todavía.</div>'}${add}</div>`;
+}
+async function ambAfectadosCall(body, okMsg){
+  if(!ambNS || ambAfBusy) return;
+  ambAfBusy = true; render();
+  try{ await ambNS.afectados(body); if(okMsg) toast(okMsg); return true; }
+  catch(e){ console.error(e); toast(e && e.message ? e.message : 'No se pudo guardar el cambio. Inténtalo de nuevo.'); return false; }
+  finally{ ambAfBusy = false; render(); }
+}
+async function ambAfSave(k){
+  const f = ambAddForm, inc = ambFindInc(k); if(!f || !inc || !inc.rec) return;
+  const ok = await ambAfectadosCall({recId:inc.rec.id, accion:'agregar', proyectos:(f.proy||[]).map(x => ({id:x.id||'', nombre:x.nombre, alcance:x.alcance}))}, 'Proyectos marcados como afectados.');
+  if(ok){ ambAddForm = null; render(); }
+}
+function ambPyClick(act, el){
+  const sc = el.dataset.s, st = ambPyState(sc);
+  switch(act){
+    case 'amb-py-add': { if(!st) return; const p = (ambProyList||[]).find(x => x.id===el.dataset.id); if(p && !st.proy.some(x => x.key===p.id)){ st.proy.push({key:p.id, id:p.id, nombre:p.name, alcance:'total'}); } render(); break; }
+    case 'amb-py-otro': { if(!st) return; const n = String(st.otro||'').replace(/\s+/g,' ').trim(); if(n.length<3){ toast('Escribe el nombre del proyecto (mínimo 3 letras).'); return; } const key = ambOtroKey(n); if(!st.proy.some(x => x.key===key)) st.proy.push({key, id:'', nombre:n, alcance:'total'}); st.otro = ''; render(); break; }
+    case 'amb-py-del': if(st){ st.proy = st.proy.filter(x => x.key!==el.dataset.key); render(); } break;
+  }
 }
 /* Formulario de la descripción del error: obligatoria; es el texto que se escribe en el Issue de Azure DevOps */
 function ambSiPanel(){
@@ -4838,6 +5001,7 @@ function ambSiPanel(){
   const h = ambHojas.find(x => x.id===f.h), row = h && h.rows[f.r]; if(!row){ return ''; }
   return `<div class="panel noticebox" style="border-color:var(--critical);"><div class="panel-head"><div><h2>⚠ Describe el error · ${escapeHtml(h.name)}</h2><p class="hint">${escapeHtml(row.det)}. Escribe cómo se presenta (qué ves, qué mensaje sale, desde cuándo). Es obligatorio: esta descripción es la que se escribe en el Issue de Azure DevOps y va en el correo.</p></div></div>
     <textarea id="ambSiTxt" data-f="ambSiTxt" rows="4" maxlength="4000" placeholder="Ej.: Al consultar el saldo responde error 500 «Servicio no disponible»; pasa desde las 8:15 a. m." aria-label="Descripción del error" style="width:100%;">${escapeHtml(f.txt)}</textarea>
+    ${ambPuedeAfectar() ? ambPyPicker('si', null) : ''}
     <div class="flexrow" style="margin-top:8px;"><button class="btn btn-sm btn-primary" data-act="amb-si-ok" type="button" ${ambBusy ? 'disabled' : ''}>Registrar falla</button><button class="btn btn-sm btn-ghost" data-act="amb-si-cancel" type="button">Cancelar</button></div></div>`;
 }
 function ambIncidentsPanel(incs){
@@ -5567,7 +5731,7 @@ async function addSeguimiento(){
       if(f.prio==='__otro'){ prioName = (f.prioNombre||'').trim(); if(!prioName){ toast('Escribe el nombre del proyecto prioritario.'); return; } }
       else if(f.prio){ const q = projects.find(x => x.id===f.prio); if(!q){ toast('El proyecto elegido ya no existe.'); return; } prioId = q.id; prioName = q.name; }
       else { toast('Elige el proyecto que pasa a ser la prioridad.'); return; }
-      if(freezeInfo(segs.filter(e => e.projectId===p.id), ymd(new Date())).frozen){ toast('El proyecto ya está congelado; reanúdalo primero.'); return; }
+      if(freezeInfo(segs.filter(e => e.projectId===p.id), ymd(new Date())).prioFrozen){ toast('El proyecto ya está congelado; reanúdalo primero.'); return; }
       entry.prioProyectoId = prioId; entry.prioProyecto = prioName; break;
     }
   }
@@ -5626,7 +5790,7 @@ function openResume(){ resumeForm = {fecha: ymd(new Date())}; render(); }
 async function resumeProject(){
   const p = currentProject(); if(!p || !resumeForm) return;
   const fz = freezeInfo(segs.filter(e => e.projectId===p.id), ymd(new Date()));
-  if(!fz.frozen){ resumeForm = null; render(); return; }
+  if(!fz.prioFrozen){ resumeForm = null; render(); return; }
   const fecha = resumeForm.fecha, hoy = ymd(new Date());
   if(!/^\d{4}-\d{2}-\d{2}$/.test(fecha||'')){ toast('Elige la fecha en que se reanudó.'); return; }
   if(fecha < fz.current.desde){ toast('La reanudación no puede ser anterior al congelamiento (' + fmtYmd(fz.current.desde,{day:'numeric',month:'long'}) + ').'); return; }
