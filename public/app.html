@@ -1897,21 +1897,41 @@ function extractHtml(t){
   return (doc.body ? doc.body.textContent : t).replace(/\n\s*\n+/g, '\n');
 }
 async function toImageBlobs(file){
-  if(IMG_TYPES.includes(file.type)) return [file];
+  const liviana = IMG_TYPES.includes(file.type) && file.size <= 1500000;
+  if(liviana) return [file];
   try{
     const bmp = await createImageBitmap(file);
-    const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
-    c.getContext('2d').drawImage(bmp, 0, 0);
-    return [await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9))];
-  }catch(e){ throw {code:'unsupported'}; }
+    return await shrinkForAI(bmp, bmp.width, bmp.height);
+  }catch(e){ if(IMG_TYPES.includes(file.type)) return [file]; throw {code:'unsupported'}; }
+}
+/* Imágenes para la IA: ancho <= 1400 px, JPEG 0.8 y las páginas altas (capturas largas) se cortan en tiras de <= 2200 px con un pequeño traslape.
+   Antes se mandaban lienzos enormes de varios MB y Gemini tardaba más de 90 s. Máximo 6 imágenes por solicitud. */
+const AI_IMG_W = 1400, AI_STRIP_H = 2200, AI_STRIP_OVER = 60, AI_IMG_MAX_N = 6;
+function stripsFromCanvas(c, out, max){
+  const jp = cv => new Promise(r => cv.toBlob(r, 'image/jpeg', 0.8));
+  const jobs = [];
+  for(let y = 0; y < c.height && out.length + jobs.length < max; y += AI_STRIP_H - AI_STRIP_OVER){
+    const h = Math.min(AI_STRIP_H, c.height - y), t = document.createElement('canvas'); t.width = c.width; t.height = h;
+    t.getContext('2d').drawImage(c, 0, y, c.width, h, 0, 0, c.width, h);
+    jobs.push(jp(t));
+    if(y + h >= c.height) break;
+  }
+  return Promise.all(jobs);
+}
+async function shrinkForAI(src, w, h, out, max){
+  const k = Math.min(1, AI_IMG_W / w), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w*k)); c.height = Math.max(1, Math.round(h*k));
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height);
+  return stripsFromCanvas(c, out || [], max || AI_IMG_MAX_N);
 }
 async function pdfPagesToImages(pdf, max){
-  const out = [];
-  for(let i=1; i<=Math.min(pdf.numPages, max); i++){
-    const page = await pdf.getPage(i), vp = page.getViewport({scale:1.5});
-    const c = document.createElement('canvas'); c.width = vp.width; c.height = vp.height;
-    await page.render({canvasContext:c.getContext('2d'), viewport:vp}).promise;
-    out.push(await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85)));
+  const out = [], tope = max || AI_IMG_MAX_N;
+  for(let i=1; i<=pdf.numPages && out.length < tope; i++){
+    const page = await pdf.getPage(i), v1 = page.getViewport({scale:1});
+    const vp = page.getViewport({scale: Math.min(1.5, AI_IMG_W / v1.width)});
+    const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    await page.render({canvasContext:g, viewport:vp}).promise;
+    (await stripsFromCanvas(c, out, tope)).forEach(b => out.push(b));
   }
   return out;
 }
@@ -1941,7 +1961,7 @@ async function readForAI(file){
       const content = await (await pdf.getPage(i)).getTextContent();
       text += pdfPageLines(content.items) + '\n';
     }
-    if(text.replace(/\s/g,'').length < 80) images = await pdfPagesToImages(pdf, 5);   // PDF escaneado
+    if(text.replace(/\s/g,'').length < 80) images = await pdfPagesToImages(pdf, 6);   // PDF escaneado
   }
   else if(ext==='pptx' || ext==='pptm') text = await extractTextFromPptx(file);
   else if(ext==='docx' || ext==='docm') text = await extractDocx(file);

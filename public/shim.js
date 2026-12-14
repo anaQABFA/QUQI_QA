@@ -105,7 +105,7 @@
   /* ---------- IA (Gemini en el servidor) ---------- */
   function blobToB64(b){ return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = rej; fr.readAsDataURL(b); }); }
   const sampleNS = {
-    async limits(){ return { images: { maxCount: 4 } }; },
+    async limits(){ return { images: { maxCount: 6 } }; },
     async json(prompt, opts){
       const imgs = [];
       for(const b of ((opts && opts.images) || [])){ imgs.push({ mime: b.type || 'image/jpeg', data: await blobToB64(b) }); }
