@@ -5225,23 +5225,32 @@ async function carGenerar(key){
   catch(e){ console.error(e); p.fase = 'listo'; p.log = ['❌ ' + ((e && e.message) || 'No se pudo iniciar el cargue.')]; render(); }
 }
 function carStartPoll(){ if(carTimer) return; carTimer = setInterval(carTick, 2000); carTick(); }
+let carTickBusy = false;
 async function carTick(){
+  /* Un solo sondeo a la vez: si dos consultas se cruzaban, la segunda veía el análisis terminado como si fuera el cargue
+     (salía «Completado · 0 User Stories» sin botón para generar) y el registro se duplicaba. */
+  if(carTickBusy) return;
   const act = Object.keys(carP).map(k => carP[k]).filter(p => p.fase==='analizando' || p.fase==='generando');
   if(!act.length){ clearInterval(carTimer); carTimer = null; return; }
+  carTickBusy = true;
   let cambio = false;
-  for(const p of act){
-    try{
-      const j = await cargueNS.trabajo(p.jobId, p.log.length);
-      if(j.log && j.log.length){ p.log = p.log.concat(j.log); cambio = true; }
-      if(j.estado !== 'corriendo'){
-        if(p.fase==='analizando'){ p.res = j.resultado; p.fase = 'listo'; if(j.estado==='error') p.res = null; if(!p.res || !p.res.historias || !p.res.historias.length) p.fase = 'idle'; }
-        else { p.fin = { estado:j.estado, r:j.resultado }; p.fase = 'fin'; carHist = null; }
-        cambio = true;
+  try{
+    for(const p of act){
+      const fase0 = p.fase, job0 = p.jobId;
+      try{
+        const j = await cargueNS.trabajo(job0, p.log.length);
+        if(p.fase !== fase0 || p.jobId !== job0) continue;   // el estado cambió mientras esperaba la respuesta
+        if(j.log && j.log.length){ p.log = p.log.concat(j.log); cambio = true; }
+        if(j.estado !== 'corriendo'){
+          if(fase0==='analizando'){ p.res = j.resultado; p.fase = 'listo'; if(j.estado==='error') p.res = null; if(!p.res || !p.res.historias || !p.res.historias.length) p.fase = 'idle'; }
+          else { p.fin = { estado:j.estado, r:j.resultado }; p.fase = 'fin'; carHist = null; }
+          cambio = true;
+        }
+      }catch(e){
+        if(e && e.status===404 && p.fase===fase0){ p.log.push('⚠️ El servidor se reinició y se perdió el seguimiento en vivo. Revisa el Historial y Azure DevOps para ver hasta dónde llegó.'); p.fase = fase0==='analizando' ? 'idle' : 'fin'; if(p.fase==='fin') p.fin = { estado:'interrumpido', r:null }; cambio = true; }
       }
-    }catch(e){
-      if(e && e.status===404){ p.log.push('⚠️ El servidor se reinició y se perdió el seguimiento en vivo. Revisa el Historial y Azure DevOps para ver hasta dónde llegó.'); p.fase = p.fase==='analizando' ? 'idle' : 'fin'; if(p.fase==='fin') p.fin = { estado:'interrumpido', r:null }; cambio = true; }
     }
-  }
+  } finally { carTickBusy = false; }
   if(cambio){ render(); requestAnimationFrame(() => document.querySelectorAll('.carlog').forEach(e => { e.scrollTop = e.scrollHeight; })); }
 }
 async function carLoadHist(){

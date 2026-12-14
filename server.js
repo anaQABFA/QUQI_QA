@@ -435,6 +435,12 @@ app.post('/api/ai', staffOnly, wrap(async (req, res) => {
   catch (e) { res.status(e && e.code === 'rate_limited' ? 429 : 502).json({ code: (e && e.code) || 'upstream' }); }
 }));
 
+/* Abrir con la sesión de administrador: https://TU-APP/api/ai/diagnostico  (opcional: ?probar=gemini-2.5-flash,otro-modelo) */
+app.get('/api/ai/diagnostico', adminOnly, wrap(async (req, res) => {
+  const probar = String(req.query.probar || '').split(',').map(x => x.trim()).filter(x => /^[a-z0-9._-]{3,60}$/i.test(x));
+  res.json(await ai.diagnostico(probar));
+}));
+
 app.post('/api/ai/test', adminOnly, wrap(async (req, res) => {
   if (!ai.enabled()) return res.status(503).json({ ok: false, code: 'sampling_disabled' });
   try { const d = await ai.askJson('Responde solo con este JSON: {"ok": true}'); res.json({ ok: !!(d && d.ok), model: ai.MODEL }); }
