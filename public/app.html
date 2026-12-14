@@ -5207,7 +5207,7 @@ async function carListar(){
   catch(e){ console.error(e); carMsg = '⚠️ ' + ((e && e.message) || 'No se pudo listar Drive.'); }
   carBusy = false; render();
 }
-function carPrj(key, nombre, fuente, folderId){ return carP[key] || (carP[key] = { key, nombre, fuente, folderId, fase:'idle', jobId:null, log:[], res:null, confirm:null, verHu:false, fin:null }); }
+function carPrj(key, nombre, fuente, folderId){ return carP[key] || (carP[key] = { key, nombre, fuente, folderId, fase:'idle', jobId:null, log:[], res:null, confirm:null, verHu:false, fin:null, crear:true, asig:{}, dias:'', inicio:'', quqiId:null, quqiBusy:false }); }
 function carEnCurso(){ return Object.keys(carP).some(k => carP[k].fase==='analizando' || carP[k].fase==='generando'); }
 async function carAnalizar(key){
   const p = carP[key]; if(!p || p.fase==='analizando' || p.fase==='generando') return;
@@ -5243,7 +5243,7 @@ async function carTick(){
         if(j.log && j.log.length){ p.log = p.log.concat(j.log); cambio = true; }
         if(j.estado !== 'corriendo'){
           if(fase0==='analizando'){ p.res = j.resultado; p.fase = 'listo'; if(j.estado==='error') p.res = null; if(!p.res || !p.res.historias || !p.res.historias.length) p.fase = 'idle'; }
-          else { p.fin = { estado:j.estado, r:j.resultado }; p.fase = 'fin'; carHist = null; }
+          else { p.fin = { estado:j.estado, r:j.resultado }; p.fase = 'fin'; carHist = null; setTimeout(() => carCrearQuqi(p), 0); }
           cambio = true;
         }
       }catch(e){
@@ -5277,6 +5277,74 @@ function carUpGo(){
   if(!nombre){ toast('Escribe el nombre del proyecto (será el nombre del Feature y del Test Plan).'); return; }
   if(!carUp.b64){ toast('Selecciona primero el archivo de requerimientos.'); return; }
   const p = carPrj('u', nombre, 'archivo', null); p.nombre = nombre; carAnalizar('u');
+}
+
+
+/* ---------- Al terminar el cargue en Azure DevOps: crear el proyecto en QUQI (lo mismo que «Nuevo proyecto») ---------- */
+const carNorm = t => (typeof ambNorm==='function' ? ambNorm(t) : String(t||'').toLowerCase()).replace(/\s+/g,' ').trim();
+function carQuqiExiste(nombre){ return projects.find(x => carNorm(x.name)===carNorm(nombre)) || null; }
+function carQuqiOk(p){
+  if(!p.crear || carQuqiExiste(p.nombre)) return true;
+  return !roster || ASIG_KEYS.every(k => p.asig && p.asig[k[0]]);
+}
+function carHuQuqi(hs){
+  const out = hs.map((h,i) => normalizeHU({
+    codigo: String(h.origen_hu || ('HU-' + pad2(i+1))).slice(0,60), descripcion: String(h.titulo_hu || h.quiero || '').slice(0,400),
+    criterios: (h.criterios || []).map(c => String(c).slice(0,300)).slice(0,120), pesoPct:null, estado:'pendiente'
+  }));
+  out.forEach(h => { h.pesoPct = null; });      // normalizeHU deja 0; null = «sin dato» para repartir por igual
+  distributeMissingWeights(out);
+  return out;
+}
+async function carCrearQuqi(p){
+  const L = m => { p.log.push(m); render(); };
+  if(!p || !p.crear || p.quqiId || p.quqiBusy || !p.fin || !p.fin.r || p.fin.estado==='interrumpido') return;
+  const r = p.fin.r; if(!r.featureId || !r.planId) return;      // sin Feature y Test Plan en Azure no hay nada que enlazar
+  const ya = carQuqiExiste(p.nombre);
+  if(ya){ p.quqiId = ya.id; p.quqiYa = true; L('📋 El proyecto «' + p.nombre + '» ya existe en QUQI: no se creó otro.'); return; }
+  p.quqiBusy = true; render();
+  try{
+    const hs = carHuQuqi(p.res.historias), est = estimateQA(hs), dias = Number(p.dias);
+    const data = cloneJ({ name:p.nombre.trim(), createdAt:new Date().toISOString(), createdBy:whoName(), status:'activo', historias:hs,
+      alcanceInicial:{hu:hs.length, criterios:hs.reduce((t,h) => t + (h.criterios||[]).length, 0)},
+      estDias: est.dias || null, estFuente:'auto', estRazon:'', diasPlan: dias>0 ? Math.round(dias) : (est.dias || null),
+      testStart: /^\d{4}-\d{2}-\d{2}$/.test(p.inicio||'') ? p.inicio : null, recepcion:'backlog', recibidoEn:null,
+      azureTest:{ proyecto:(carSt && carSt.proyectoAzure) || '', plan:String(r.planId), planNombre:p.nombre },
+      cargueAzure:{ featureId:r.featureId, planId:r.planId, fecha:new Date().toISOString() } });
+    if(roster){ const a = asigFromIds(p.asig || {}); if(!a) throw {message:'Falta elegir el PMO líder, el analista QA y el PO.'}; data.asignacion = a; }
+    const id = await stAdd('projects', data);
+    if(!id) throw {message:'No se obtuvo el identificador del proyecto.'};
+    if(!projects.some(x => x.id===id)) projects.unshift(normalizeProject(Object.assign({id}, data)));
+    p.quqiId = id; L('📋 Proyecto «' + p.nombre + '» creado en QUQI con ' + hs.length + ' historia(s) de usuario y vinculado al Test Plan #' + r.planId + '.');
+    if(p.fuente==='archivo' && carUp.b64 && carUp.nombre){
+      try{
+        const bin = atob(carUp.b64), u8 = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i] = bin.charCodeAt(i);
+        const ext = (carUp.nombre.split('.').pop() || '').toLowerCase(), mimes = { pdf:'application/pdf', xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation', md:'text/markdown', markdown:'text/markdown', txt:'text/plain' };
+        const sf = await saveStoredFile(id, 'req', new File([u8], carUp.nombre, {type: mimes[ext] || ''}));
+        const cur = projects.find(x => x.id===id);
+        if(cur){ const nuevo = Object.assign(cloneJ(data), { reqArchivo:{id:sf.id, nombre:sf.name, tamano:sf.size, mime:sf.mime, fecha:new Date().toISOString(), autor:whoName()} }); await stSet('projects', id, nuevo); Object.assign(cur, { reqArchivo:nuevo.reqArchivo }); }
+        L('📎 El archivo de requerimientos quedó guardado en el proyecto.');
+      }catch(e){ console.error(e); L('⚠️ El proyecto se creó, pero no se pudo guardar el archivo de requerimientos: súbelo desde el proyecto.'); }
+    }
+    const np = projects.find(x => x.id===id); if(np && data.azureTest.proyecto) azSync(np, true);
+  }catch(e){
+    console.error(e);
+    L('⚠️ Azure DevOps quedó listo, pero no se pudo crear el proyecto en QUQI: ' + ((e && (e.message || e.msg)) || 'error inesperado') + '. Créalo en «Nuevo proyecto» o repite el cargue (no duplica lo de Azure).');
+  }
+  p.quqiBusy = false; render();
+}
+function carQuqiPanel(p, r){
+  const ya = carQuqiExiste(p.nombre);
+  const sel = ([k, label, role]) => { const us = asigOptions(role);
+    return `<div><label class="field-label">${label}</label>${us.length
+      ? `<select data-f="carAsig" data-p="${escapeHtml(p.key)}" data-k="${k}"><option value="">Elige…</option>${us.map(u => `<option value="${escapeHtml(String(u.id))}" ${String((p.asig||{})[k]||'')===String(u.id)?'selected':''}>${escapeHtml(u.name + (role==='analista' ? ' · ' + loadLabel(u.id) : ''))}</option>`).join('')}</select>`
+      : `<div class="small" style="color:var(--critical);">No hay usuarios con el perfil «${ROLE_LABELS[role]}».</div>`}</div>`; };
+  const campos = p.crear && !ya ? `${roster ? `<div class="rowgrid g3" style="margin-top:8px;">${ASIG_KEYS.map(sel).join('')}</div>` : ''}
+      <div class="rowgrid g3" style="margin-top:8px;"><div><label class="field-label">Días hábiles a probar (opcional)</label><input type="number" min="1" max="200" data-f="carDias" data-p="${escapeHtml(p.key)}" value="${escapeHtml(p.dias)}" placeholder="Vacío = estimación automática" /></div>
+      <div><label class="field-label">Fecha de inicio de pruebas (opcional)</label><input type="date" data-f="carInicio" data-p="${escapeHtml(p.key)}" value="${escapeHtml(p.inicio)}" /></div></div>
+      <p class="small" style="margin:6px 0 0;">Se crea con las ${r.historias.length} historia(s) y sus criterios, repartiendo el peso por igual (ajústalo después en el proyecto). Sin fecha de inicio queda en el backlog de QA, igual que en «Nuevo proyecto».</p>` : '';
+  return `<div style="margin-top:12px;padding:10px;border:1px solid var(--border);border-radius:8px;"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;"><input type="checkbox" data-f="carCrear" data-p="${escapeHtml(p.key)}" ${p.crear && !ya ? 'checked' : ''} ${ya ? 'disabled' : ''} style="margin-top:3px;" />
+    <span><b>Crear también el proyecto en QUQI</b> al terminar en Azure DevOps (historias de usuario, asignación y vínculo con el Test Plan).${ya ? '<br><span class="small">Ya existe un proyecto «' + escapeHtml(p.nombre) + '» en QUQI: no se creará otro.</span>' : ''}</span></label>${campos}</div>`;
 }
 
 /* ---------- vistas ---------- */
@@ -5316,13 +5384,14 @@ function carCard(p){
       const listo = carSt && carSt.azure && carSt.ia && !r.azureError;
       if(p.confirm){
         const t = casos ? `Se generarán con IA los casos de prueba de las User Stories del Feature #${r.featureId} que aún no los tengan.` : `Se creará en Azure DevOps el Feature «${escapeHtml(p.nombre)}», ${r.historias.length} User Stories, el Test Plan y los casos de prueba generados con IA.`;
-        estado += `<div class="small" style="margin-top:12px;padding:10px;border:1px solid var(--critical);border-radius:8px;"><b>¿Confirmas el cargue?</b> ${t} Esto escribe en Azure DevOps y no se puede deshacer desde aquí.
+        estado += `<div class="small" style="margin-top:12px;padding:10px;border:1px solid var(--critical);border-radius:8px;"><b>¿Confirmas el cargue?</b> ${t} ${p.crear && !carQuqiExiste(p.nombre) ? 'Al terminar también se crea el proyecto en QUQI. ' : ''}Esto escribe en Azure DevOps y no se puede deshacer desde aquí.
           <div class="flexrow" style="margin-top:8px;gap:8px;"><button class="btn btn-sm btn-primary" data-act="cargue-generar" data-k="${escapeHtml(p.key)}" type="button">Sí, cargar</button><button class="btn btn-sm btn-ghost" data-act="cargue-cancelar" data-k="${escapeHtml(p.key)}" type="button">Cancelar</button></div></div>`;
-      } else estado += `<div style="margin-top:12px;"><button class="btn btn-sm btn-primary" data-act="cargue-confirmar" data-k="${escapeHtml(p.key)}" type="button" ${listo ? '' : 'disabled'}>${casos ? '🧪 Generar solo casos de prueba' : '🚀 Generar en Azure DevOps'}</button>${listo ? '' : ' <span class="small">Falta configurar Azure DevOps o la IA.</span>'}</div>`;
+      } else estado += carQuqiPanel(p, r) + `<div style="margin-top:12px;"><button class="btn btn-sm btn-primary" data-act="cargue-confirmar" data-k="${escapeHtml(p.key)}" type="button" ${listo && carQuqiOk(p) ? '' : 'disabled'}>${casos ? '🧪 Generar solo casos de prueba' : '🚀 Generar en Azure DevOps'}${p.crear && !carQuqiExiste(p.nombre) ? ' y crear en QUQI' : ''}</button>${!listo ? ' <span class="small">Falta configurar Azure DevOps o la IA.</span>' : !carQuqiOk(p) ? ' <span class="small">Elige el PMO líder, el analista QA y el PO (o desmarca la casilla de QUQI).</span>' : ''}</div>`;
     }
   }
   const log = p.log.length ? `<pre class="msgpre carlog" style="margin-top:10px;max-height:320px;overflow:auto;white-space:pre-wrap;">${escapeHtml(p.log.join('\n'))}</pre>` : '';
-  return `<div class="panel" style="margin-bottom:12px;"><div class="flexrow" style="justify-content:space-between;align-items:center;gap:10px;"><h3 style="margin:0;">📁 ${escapeHtml(p.nombre)}</h3><div>${acciones}</div></div>${estado}${p.fase==='fin' ? carFin(p) : ''}${log}</div>`;
+  const quqi = p.quqiBusy ? '<div class="small" style="margin-top:10px;">⏳ Creando el proyecto en QUQI…</div>' : (p.quqiId && projects.some(x => x.id===p.quqiId) ? `<div style="margin-top:10px;"><button class="btn btn-sm btn-primary" data-act="cargue-abrir-quqi" data-k="${escapeHtml(p.key)}" type="button">Abrir el proyecto en QUQI</button></div>` : '');
+  return `<div class="panel" style="margin-bottom:12px;"><div class="flexrow" style="justify-content:space-between;align-items:center;gap:10px;"><h3 style="margin:0;">📁 ${escapeHtml(p.nombre)}</h3><div>${acciones}</div></div>${estado}${p.fase==='fin' ? carFin(p) : ''}${quqi}${log}</div>`;
 }
 function carViewProyectos(){
   const lista = (carCarpetas || []).map(c => carCard(carPrj('d:' + c.id, c.name, 'drive', c.id))).join('');
@@ -5365,6 +5434,7 @@ function carClick(act, el){
     case 'cargue-tab': carTab = el.dataset.t; render(); break;
     case 'cargue-listar': carListar(); break;
     case 'cargue-analizar': carAnalizar(k); break;
+    case 'cargue-abrir-quqi': { const q = carP[k]; if(q && q.quqiId){ selectedProjectId = q.quqiId; currentView = 'proyectos'; mode = null; render(); window.scrollTo(0,0); } break; }
     case 'cargue-hu': if(carP[k]){ carP[k].verHu = !carP[k].verHu; render(); } break;
     case 'cargue-confirmar': if(carP[k]){ carP[k].confirm = true; render(); } break;
     case 'cargue-cancelar': if(carP[k]){ carP[k].confirm = null; render(); } break;
@@ -5377,6 +5447,14 @@ function carClick(act, el){
 function carInput(f, el){
   if(f==='carRaiz') carRaiz = el.value;
   else if(f==='carUpProy') carUp.proyecto = el.value;
+  else if(f==='carDias'){ const q = carP[el.dataset.p]; if(q) q.dias = el.value; }
+  else if(f==='carInicio'){ const q = carP[el.dataset.p]; if(q) q.inicio = el.value; }
+}
+function carChange(f, el){
+  const q = carP[el.dataset.p]; if(!q) return;
+  if(f==='carCrear'){ q.crear = !!el.checked; render(); }
+  else if(f==='carAsig'){ q.asig = q.asig || {}; q.asig[el.dataset.k] = el.value; render(); }
+  else carInput(f, el);
 }
 
 /* ================= acciones ================= */
@@ -6136,7 +6214,7 @@ function onInput(e){
   if(bitInput(f, el)) return;
   if(f==='projQ'){ projQ = el.value; projQIdx = 0; render(); return; }
   if(f.indexOf('amb')===0){ ambInput(f, el); return; }
-  if(f.indexOf('car')===0 && (f==='carRaiz' || f==='carUpProy')){ carInput(f, el); return; }
+  if(f.indexOf('car')===0 && (f==='carRaiz' || f==='carUpProy' || f==='carDias' || f==='carInicio')){ carInput(f, el); return; }
   if(el.tagName==='SELECT' || el.type==='checkbox') return;   // se manejan en 'change'
   const scope = el.dataset.scope, hi = el.dataset.hu!=null ? Number(el.dataset.hu) : null, ci = el.dataset.c!=null ? Number(el.dataset.c) : null;
   const list = scope ? listFor(scope) : null;
@@ -6189,6 +6267,7 @@ function onChange(e){
   if(roleChange(f, el)) return;
   if(apoyoChange(f, el)) return;
   if(f.indexOf('amb')===0){ ambChange(f, el); return; }
+  if(f.indexOf('car')===0){ carChange(f, el); return; }
   if(el.tagName!=='SELECT' && el.type!=='checkbox') return;
   switch(f){
     case 'azfEst': case 'azfPri': { const ap = currentProject(); if(ap){ const cur = Object.assign({g:'todos', est:'', pri:''}, azFilt[ap.id]); if(f==='azfEst') cur.est = el.value; else cur.pri = el.value; azFilt[ap.id] = cur; render(); } break; }
