@@ -835,6 +835,7 @@ function buildCertMessage(cq, name){
 }
 /* ---- proyectos cerrados y exportación de novedades ---- */
 function isClosed(p){ return !!p && (p.status==='certificado' || !!p.cerradoEn); }
+function isDesest(p){ return !!p && !!p.desestimadoEn && !isClosed(p); }
 function closedAt(p){ return (p && (p.cerradoEn || p.certifiedAt)) || ''; }
 const NOV_HEAD = ['Fecha','Tipo','Detalle','HU / criterio','Motivo o descripción','Horario del bloqueo','Bug / issue','Estado','Registrado por','Registrado el','Después de certificar','Última edición'];
 function novSorted(entries){ return entries.slice().sort((a,b) => String(a.fecha).localeCompare(String(b.fecha)) || String(a.ts).localeCompare(String(b.ts))); }
@@ -2215,7 +2216,7 @@ ${text}
 /* ================= render base ================= */
 function renderTabs(){
   $('#tabs').innerHTML = tabsForRole().map(([id,label]) =>
-    `<button class="tab ${currentView===id?'active':''}" data-act="tab" data-tab="${id}" type="button">${label}${id==='cerrados' && projects.some(isClosed) ? ' (' + projects.filter(isClosed).length + ')' : ''}${id==='ambientes' && ambOpenCount() ? ' (' + ambOpenCount() + ' ⚠)' : ''}</button>`).join('');
+    `<button class="tab ${currentView===id?'active':''}" data-act="tab" data-tab="${id}" type="button">${label}${id==='ambientes' && ambOpenCount() ? ' (' + ambOpenCount() + ' ⚠)' : ''}</button>`).join('');
 }
 function renderStatusBanner(){
   const el = $('#statusBanner');
@@ -2232,6 +2233,7 @@ function focusSel(el){
 }
 function render(){
   pendingRender = false;
+  if(currentView==='cerrados'){ currentView = 'proyectos'; projTab = 'cerrados'; }   /* «Cerrados» ahora es una subpestaña de Proyectos */
   if(!tabAllowed(currentView)){ currentView = defaultView(); selectedProjectId = null; fullSegId = null; }
   renderTabs();
   const app = $('#app');
@@ -2242,7 +2244,6 @@ function render(){
   let html = '';
   if(currentView==='tablero') html = viewTablero();
   else if(currentView==='proyectos') html = selectedProjectId ? viewProjectDetail() : viewProyectos();
-  else if(currentView==='cerrados') html = selectedProjectId ? viewProjectDetail() : viewCerrados();
   else if(currentView==='nuevo') html = viewNuevo();
   else if(currentView==='azure') html = viewAzure();
   else if(currentView==='bitacora') html = viewBitacora();
@@ -2251,7 +2252,7 @@ function render(){
   app.innerHTML = html;
   const wrapEl = document.querySelector('.wrap'); if(wrapEl) wrapEl.classList.toggle('wide', currentView==='ambientes' || (currentView==='nuevo' && nuevoModoActual()==='azure'));
   applyRoleUI();
-  if(projQ && selectedProjectId && (currentView==='proyectos' || currentView==='cerrados')) pqHighlight();
+  if(projQ && selectedProjectId && currentView==='proyectos') pqHighlight();
   window.scrollTo(0, y);
   if(fsel){ const el = $(fsel, app); if(el){ el.focus({preventScroll:true}); try{ if(pos) el.setSelectionRange(pos[0], pos[1]); }catch(e){} } }
 }
@@ -2309,7 +2310,7 @@ function viewTablero(){
   const weeks = [], months = [];
   for(let i=7;i>=0;i--){ const d = addDays(now, -i*7), key = weekKey(d); weeks.push({label:weekLabel(d), value:sumBy(x => weekKey(x)===key)}); }
   for(let i=5;i>=0;i--){ const d = new Date(now.getFullYear(), now.getMonth()-i, 1), key = monthKey(d); months.push({label:monthLabel(d), value:sumBy(x => monthKey(x)===key)}); }
-  const activos = projects.filter(p => !isClosed(p)).length;
+  const activos = projects.filter(p => !isClosed(p) && !isDesest(p)).length;
   const cert = projects.filter(p => p.status==='certificado');
   const ansVals = cert.map(p => p.ansPct).filter(v => v!=null);
   const ansAvg = ansVals.length ? ansVals.reduce((a,b)=>a+b,0)/ansVals.length : null;
@@ -2332,7 +2333,7 @@ function viewTablero(){
     ${bitPanel}
     ${ambTableroPanel()}
     <div class="panel"><div class="panel-head"><div><h2>Proyectos</h2><p class="hint">Vista consolidada del equipo</p></div><button class="btn btn-primary btn-sm" data-act="tab" data-tab="nuevo" type="button">+ Nuevo proyecto en QA</button></div>
-      ${projects.some(p => !isClosed(p)) ? projectListRows(projects.filter(p => !isClosed(p)).slice(0,6)) : `<div class="empty">${projects.length ? 'No hay proyectos en curso; los certificados están en la pestaña Cerrados.' : (isAdmin() ? 'Todavía no hay proyectos. Crea el primero desde “Nuevo proyecto”.' : 'Todavía no tienes proyectos asignados.')}</div>`}</div>`;
+      ${projects.some(p => !isClosed(p) && !isDesest(p)) ? projectListRows(projects.filter(p => !isClosed(p) && !isDesest(p)).slice(0,6)) : `<div class="empty">${projects.length ? 'No hay proyectos en curso; los certificados están en la pestaña Cerrados.' : (isAdmin() ? 'Todavía no hay proyectos. Crea el primero desde “Nuevo proyecto”.' : 'Todavía no tienes proyectos asignados.')}</div>`}</div>`;
 }
 function stopperOpenCount(pid){ return segs.filter(e => e.projectId===pid && e.tipo==='stopper' && e.estado!=='resuelto').length; }
 function delBox(id){
@@ -2409,15 +2410,79 @@ function projectListRows(list, withDelete){
       <div class="top"><div><h3>${escapeHtml(p.name)}</h3>
       <div class="meta">${(p.historias||[]).length} HU · cargado ${fmtDate(p.createdAt)} por ${escapeHtml(p.createdBy||'—')}${p.recibidoEn && !p.recibidoAntes ? ' · recibido ' + fmtDay(p.recibidoEn) : ''}${asigInline(p)} ${badgeStatus(p)} ${fzc.prioFrozen ? `<span class="badge badge-parcial"><span class="dot"></span>❄ Congelado · ${escapeHtml(fzc.current.prio||'otra prioridad')}</span>` : ''}${fzc.env.totalAbierto ? '<span class="badge badge-parcial"><span class="dot"></span>🧊 Congelado por ambiente</span>' : ''}${fzc.env.parcialAbierto ? '<span class="badge badge-pendiente"><span class="dot"></span>🧊 Falla de ambiente · parcial</span>' : ''} ${so ? `<span class="badge ans-incumple"><span class="dot"></span>${so} stopper abierto${so>1?'s':''}</span>` : ''} ${clockBadge(testClock(p, segs.filter(e => e.projectId===p.id), ymd(new Date())))}</div></div>
       <div class="pct">${fmtPct(pct)}</div></div>
+      ${isDesest(p) ? `<div class="small" style="margin:4px 0;">🚫 Desestimado el ${fmtDate(p.desestimadoEn)}${p.desestimadoPor ? ' por ' + escapeHtml(p.desestimadoPor) : ''}: ${escapeHtml(p.desestimadoMotivo || '—')}</div>` : ''}
       <div class="progress ${isDone(pct)?'done':''}"><div style="width:${clamp(pct,0,100)}%"></div></div>
       ${withDelete ? `<div class="flexend" style="margin-top:8px;"><button class="btn btn-sm btn-ghost" data-act="del-ask" data-id="${escapeHtml(p.id)}" type="button">🗑 Eliminar</button></div>${delBox(p.id)}` : ''}</div>`;
   }).join('');
 }
+/* ---- Desestimar / reactivar un proyecto (administrador y analista asignado) ---- */
+let desForm = null;   // {pid, motivo}
+const canDesest = p => !!p && !isClosed(p) && (isAdmin() || ROLE()==='analista');
+function desestBtn(p){
+  if(!canDesest(p)) return '';
+  return isDesest(p)
+    ? `<button class="btn btn-sm btn-primary" data-act="des-react" data-id="${escapeHtml(p.id)}" type="button">↩ Reactivar proyecto</button>`
+    : `<button class="btn btn-sm" data-act="des-ask" data-id="${escapeHtml(p.id)}" type="button">🚫 Desestimar proyecto</button>`;
+}
+function desestBox(p){
+  if(isDesest(p)) return `<div class="banner banner-info" style="margin-top:10px;"><span>🚫</span><span><b>Proyecto desestimado</b> el ${fmtDate(p.desestimadoEn)}${p.desestimadoPor ? ' por ' + escapeHtml(p.desestimadoPor) : ''}. Motivo: ${escapeHtml(p.desestimadoMotivo || '—')}. No cuenta como proyecto abierto ni como certificado; puedes reactivarlo.</span></div>`;
+  if(desForm && desForm.pid===p.id) return `<div class="resumebox" style="margin-top:10px;"><label class="field-label" for="desMotivoIn">Motivo para desestimar «${escapeHtml(p.name)}»</label>
+    <textarea id="desMotivoIn" data-f="desMotivo" rows="3" maxlength="500" placeholder="Ej.: El área solicitante canceló el requerimiento.">${escapeHtml(desForm.motivo)}</textarea>
+    <div class="small" style="margin:4px 0 8px;">Pasa a la pestaña Desestimados y deja de contar como proyecto abierto del analista. Se puede reactivar cuando quieras.</div>
+    <div class="flexrow"><button class="btn btn-sm btn-primary" data-act="des-ok" type="button">Desestimar</button><button class="btn btn-sm btn-ghost" data-act="des-cancel" type="button">Cancelar</button></div></div>`;
+  return '';
+}
+async function desOk(){
+  const p = currentProject(); if(!p || !desForm || desForm.pid!==p.id) return;
+  const m = String(desForm.motivo||'').trim(); if(m.length<5){ toast('Escribe el motivo (mínimo 5 letras).'); return; }
+  desForm = null;
+  await patchProject(np => { np.desestimadoEn = new Date().toISOString(); np.desestimadoPor = whoName(); np.desestimadoMotivo = m.slice(0,500); });
+  const q = projects.find(x => x.id===p.id);
+  if(q && isDesest(q)){ projTab = 'desestimados'; selectedProjectId = null; mode = null; work = null; render(); toast('Proyecto desestimado: pasó a la pestaña Desestimados'); }
+}
+async function desReact(){
+  const p = currentProject(); if(!p || !isDesest(p)) return;
+  await patchProject(np => {
+    np.desestimadoHist = (np.desestimadoHist || []).concat([{ en:np.desestimadoEn, por:np.desestimadoPor||'', motivo:np.desestimadoMotivo||'', reactivadoEn:new Date().toISOString(), reactivadoPor:whoName() }]).slice(-20);
+    delete np.desestimadoEn; delete np.desestimadoPor; delete np.desestimadoMotivo;
+  });
+  const q = projects.find(x => x.id===p.id);
+  if(q && !isDesest(q)){ projTab = projCat(q); selectedProjectId = null; mode = null; work = null; render(); toast('Proyecto reactivado: está en la pestaña ' + projTabLabel()); }
+}
+
+/* ---- Proyectos: subpestañas Abiertos · Congelados · Cerrados · Backlog QA · Desestimados ---- */
+const PROJ_TABS = [['abiertos','Abiertos'],['congelados','Congelados'],['cerrados','Cerrados'],['backlog','Backlog QA'],['desestimados','Desestimados']];
+let projTab = 'abiertos';
+function projTabLabel(){ const t = PROJ_TABS.find(x => x[0]===projTab); return t ? t[1] : 'Abiertos'; }
+/* Cada proyecto está en una sola pestaña: cerrado > desestimado > backlog (sin recibir en QA) > congelado (total) > abierto. */
+function projCat(p){
+  if(isClosed(p)) return 'cerrados';
+  if(isDesest(p)) return 'desestimados';
+  if(!isReceived(p)) return 'backlog';
+  return freezeInfo(segs.filter(e => e.projectId===p.id), ymd(new Date())).frozen ? 'congelados' : 'abiertos';
+}
+function projTabHint(id){
+  return { abiertos:'Recibidos en QA y en pruebas.',
+    congelados:'Detenidos hoy: por prioridad de otro proyecto o por una falla de ambiente total. Se reanudan solos al resolverse.',
+    cerrados:'Aquí llegan los proyectos al certificarlos: puedes revisar todo su seguimiento y descargar las novedades de su ejecución.',
+    backlog:'Cargados pero aún sin recibir en QA.',
+    desestimados:'Proyectos dejados de lado (no cuentan como certificados ni como proyectos abiertos). Se pueden reactivar.' }[id] || '';
+}
 function viewProyectos(){
-  const open = projects.filter(p => !isClosed(p)), nClosed = projects.length - open.length;
-  return `<div class="panel"><div class="panel-head"><div><h2>Proyectos</h2><p class="hint">${open.length} en curso${nClosed ? ' · ' + nClosed + ' cerrado' + (nClosed>1?'s':'') + ' en la pestaña Cerrados' : ''}</p></div>
-    <button class="btn btn-primary btn-sm" data-act="tab" data-tab="nuevo" type="button">+ Nuevo proyecto en QA</button></div>
-    ${open.length ? projectListRows(open, true) : `<div class="empty">${projects.length ? 'No hay proyectos en curso. Los certificados están en la pestaña Cerrados.' : (isAdmin() ? 'Todavía no hay proyectos.' : 'Todavía no tienes proyectos asignados.')}</div>`}</div>`;
+  if(fullSegId){ const fp = projects.find(x => x.id===fullSegId); if(fp && isClosed(fp)){ projTab = 'cerrados'; return viewSeguimientoCompleto(fp); } fullSegId = null; }
+  const cats = {}; PROJ_TABS.forEach(t => { cats[t[0]] = []; }); projects.forEach(p => cats[projCat(p)].push(p));
+  const chips = PROJ_TABS.map(([id,label]) => `<button class="chipbtn ${projTab===id ? 'active' : ''}" data-act="proj-tab" data-t="${id}" type="button" role="tab" aria-selected="${projTab===id}">${label} · ${cats[id].length}</button>`).join('');
+  let body;
+  if(projTab==='cerrados') body = viewCerrados();
+  else {
+    const list = cats[projTab] || [], vacio = {
+      abiertos: projects.length ? 'No hay proyectos abiertos en este momento.' : (isAdmin() ? 'Todavía no hay proyectos.' : 'Todavía no tienes proyectos asignados.'),
+      congelados:'No hay proyectos congelados.', backlog:'No hay proyectos en el backlog de QA.', desestimados:'No hay proyectos desestimados.' }[projTab];
+    body = `<div class="panel"><div class="panel-head"><div><h2>${escapeHtml(projTabLabel())}</h2><p class="hint">${list.length} proyecto${list.length===1?'':'s'}. ${projTabHint(projTab)}</p></div>
+      <button class="btn btn-primary btn-sm" data-act="tab" data-tab="nuevo" type="button">+ Nuevo proyecto en QA</button></div>
+      ${list.length ? projectListRows(list, true) : `<div class="empty">${vacio}</div>`}</div>`;
+  }
+  return `<div class="chipbar" style="margin-bottom:12px;" role="tablist" aria-label="Estado de los proyectos">${chips}</div>${body}`;
 }
 /* ---- pestaña Cerrados ---- */
 function closedCard(p){
@@ -2438,7 +2503,6 @@ function closedCard(p){
     <div class="flexrow" style="margin-top:10px;"><button class="btn btn-sm btn-primary" data-act="seg-full" data-id="${escapeHtml(p.id)}" type="button">Ver todo el seguimiento</button><button class="btn btn-sm" data-act="report-pdf" data-id="${escapeHtml(p.id)}" type="button">📄 Descargar informe PDF</button><button class="btn btn-sm" data-act="seg-download" data-id="${escapeHtml(p.id)}" type="button">⬇ Novedades (Excel)</button><button class="btn btn-sm btn-ghost" data-act="open-project" data-id="${escapeHtml(p.id)}" type="button">Abrir proyecto</button></div></div>`;
 }
 function viewCerrados(){
-  if(fullSegId){ const fp = projects.find(x => x.id===fullSegId); if(fp && isClosed(fp)) return viewSeguimientoCompleto(fp); fullSegId = null; }
   const list = projects.filter(isClosed).sort((a,b) => String(closedAt(b)).localeCompare(String(closedAt(a))));
   return `<div class="panel"><div class="panel-head"><div><h2>Proyectos cerrados</h2><p class="hint">${list.length} cerrado${list.length===1?'':'s'}. Aquí llegan los proyectos al certificarlos: puedes revisar todo su seguimiento y descargar las novedades de su ejecución.</p></div></div>
     ${list.length ? list.map(closedCard).join('') : `<div class="empty">Aún no hay proyectos cerrados. Cuando certifiques un proyecto pasará a esta pestaña.</div>`}</div>`;
@@ -2450,7 +2514,7 @@ function viewSeguimientoCompleto(p){
   const days = []; list.forEach(e => { let d = days.find(x => x.f===e.fecha); if(!d){ d = {f:e.fecha, items:[]}; days.push(d); } d.items.push(e); });
   const chips = `<div class="chipbar"><button class="chipbtn ${fullSegFilter?'':'active'}" data-act="seg-filter" data-k="" type="button">Todas (${all.length})</button>${counts.map(x => `<button class="chipbtn ${fullSegFilter===x.t.k?'active':''}" data-act="seg-filter" data-k="${x.t.k}" type="button">${escapeHtml(x.t.label)} (${x.n})</button>`).join('')}</div>`;
   const range = all.length ? 'Del ' + fmtYmd(all[0].fecha,{day:'numeric',month:'long',year:'numeric'}) + ' al ' + fmtYmd(all[all.length-1].fecha,{day:'numeric',month:'long',year:'numeric'}) + ' · ' : '';
-  return `<button class="backlink" data-act="seg-full-close" type="button">← Cerrados</button>
+  return `<button class="backlink" data-act="seg-full-close" type="button">← Proyectos · Cerrados</button>
     <div class="panel"><div class="panel-head"><div><h2>Seguimiento completo · ${escapeHtml(p.name)}</h2><p class="hint">${range}${all.length} anotación${all.length===1?'':'es'} en orden cronológico (de la más antigua a la más reciente). ${badgeStatus(p)}</p></div>
       <div class="flexrow"><button class="btn btn-sm btn-primary" data-act="report-pdf" data-id="${escapeHtml(p.id)}" type="button">📄 Descargar informe PDF</button><button class="btn btn-sm" data-act="seg-download" data-id="${escapeHtml(p.id)}" type="button">⬇ Novedades (Excel)</button><button class="btn btn-sm btn-ghost" data-act="open-project" data-id="${escapeHtml(p.id)}" type="button">Abrir proyecto</button></div></div>
     ${all.length ? chips : ''}
@@ -2622,7 +2686,7 @@ function pqGo(d){
 }
 function viewProjectDetail(){
   const p = currentProject();
-  if(!p){ selectedProjectId = null; return currentView==='cerrados' ? viewCerrados() : viewProyectos(); }
+  if(!p){ selectedProjectId = null; return viewProyectos(); }
   const pct = projectProgress(p), done = isDone(pct);
   const editing = mode==='edit' && work;
   const source = editing ? work : p.historias;
@@ -2630,11 +2694,11 @@ function viewProjectDetail(){
   if(projQFor!==(p && p.id)){ projQFor = p.id; projQ = ''; projQIdx = 0; }
   const pq = pqNorm(projQ.trim());
   const view = source.map((h,i) => ({h,i})).filter(x => editing || pqMatchHU(x.h, pq));
-  let body = `<button class="backlink" data-act="back" type="button">← ${currentView==='cerrados' ? 'Cerrados' : 'Proyectos'}</button>`;
+  let body = `<button class="backlink" data-act="back" type="button">← Proyectos · ${escapeHtml(projTabLabel())}</button>`;
   body += `<div class="panel"><div class="panel-head"><div>${projTitleHtml(p)}<p class="hint">Creado ${fmtDate(p.createdAt)} por ${escapeHtml(p.createdBy||'—')} ${badgeStatus(p)}</p></div>
     <div style="text-align:right"><div class="num" style="font-size:26px;font-weight:700;">${fmtPct(pct)}</div><div class="small">entregado sobre el 100%</div></div></div>
     <div class="progress ${done?'done':''}"><div style="width:${clamp(pct,0,100)}%"></div></div>
-    <div class="flexend" style="margin-top:10px;">${isClosed(p) ? `<button class="btn btn-sm btn-primary" data-act="seg-full" data-id="${escapeHtml(p.id)}" type="button">Ver todo el seguimiento</button><button class="btn btn-sm" data-act="report-pdf" data-id="${escapeHtml(p.id)}" type="button">📄 Informe PDF</button><button class="btn btn-sm" data-act="seg-download" data-id="${escapeHtml(p.id)}" type="button">⬇ Novedades (Excel)</button><button class="btn btn-sm" data-act="cert-reopen" type="button">${certified ? 'Reabrir certificación' : 'Reabrir proyecto'}</button>` : ''}<button class="btn btn-sm btn-ghost" data-act="del-ask" data-id="${escapeHtml(p.id)}" type="button">🗑 Eliminar proyecto</button></div>${delBox(p.id)}</div>`;
+    <div class="flexend" style="margin-top:10px;">${isClosed(p) ? `<button class="btn btn-sm btn-primary" data-act="seg-full" data-id="${escapeHtml(p.id)}" type="button">Ver todo el seguimiento</button><button class="btn btn-sm" data-act="report-pdf" data-id="${escapeHtml(p.id)}" type="button">📄 Informe PDF</button><button class="btn btn-sm" data-act="seg-download" data-id="${escapeHtml(p.id)}" type="button">⬇ Novedades (Excel)</button><button class="btn btn-sm" data-act="cert-reopen" type="button">${certified ? 'Reabrir certificación' : 'Reabrir proyecto'}</button>` : ''}${desestBtn(p)}<button class="btn btn-sm btn-ghost" data-act="del-ask" data-id="${escapeHtml(p.id)}" type="button">🗑 Eliminar proyecto</button></div>${delBox(p.id)}${desestBox(p)}</div>`;
   body += pqSearchPanel(p, editing ? null : view.length, source.length);
   body += asigPanel(p);
   body += recepcionPanel(p);
@@ -3614,8 +3678,8 @@ function analystSummaryHtml(a, view){
 }
 function analystProjectsHtml(a){
   const today = ymd(new Date()), list = analystProjects(a);
-  const groups = [['En pruebas', p => !isClosed(p) && isReceived(p) && (!toYmdLocal(p.testStart) || toYmdLocal(p.testStart) <= today)],
-                  ['Próximos a probar', p => !isClosed(p) && !(isReceived(p) && (!toYmdLocal(p.testStart) || toYmdLocal(p.testStart) <= today))],
+  const groups = [['En pruebas', p => !isClosed(p) && !isDesest(p) && isReceived(p) && (!toYmdLocal(p.testStart) || toYmdLocal(p.testStart) <= today)],
+                  ['Próximos a probar', p => !isClosed(p) && !isDesest(p) && !(isReceived(p) && (!toYmdLocal(p.testStart) || toYmdLocal(p.testStart) <= today))],
                   ['Cerrados', p => isClosed(p)]];
   const last7 = []; for(let d = parseYmd(today), n = 0; n < 7 && last7.length < 7; d = addDays(d, -1), n++){ const s = ymd(d); if(isBizDay(s)) last7.push(s); }
   const row = (p, g) => {
@@ -3736,14 +3800,14 @@ function apoyoEntries(a, date){ const d = getDay(a.id, date); return d && Array.
 function apoyoHoras(a, date){ return apoyoEntries(a, date).reduce((s, x) => s + (Number(x.h)||0), 0); }
 
 /* ---- límite de 2 proyectos abiertos (recibidos y sin cerrar) ---- */
-function analystOpenProjects(a){ return analystProjects(a).filter(p => !isClosed(p) && isReceived(p)); }
+function analystOpenProjects(a){ return analystProjects(a).filter(p => !isClosed(p) && !isDesest(p) && isReceived(p)); }
 /* Un proyecto con un bug stopper abierto no cuenta para el límite: el analista puede recibir otro y el contador sale, p. ej., 3/2. */
 function loadInfo(list){
   const stopped = list.filter(p => stopperOpenCount(p.id) > 0).length;
   return { n: list.length, stopped, activos: list.length - stopped };
 }
 function loadLabel(userId){
-  const li = loadInfo(projects.filter(p => p.asignacion && p.asignacion.analista && Number(p.asignacion.analista.id)===Number(userId) && !isClosed(p) && isReceived(p)));
+  const li = loadInfo(projects.filter(p => p.asignacion && p.asignacion.analista && Number(p.asignacion.analista.id)===Number(userId) && !isClosed(p) && !isDesest(p) && isReceived(p)));
   return li.n + '/' + MAX_PROY_ANALISTA + ' en curso' + (li.stopped ? ' · ' + li.stopped + ' con stopper' : '');
 }
 function loadBadge(a){
@@ -3758,7 +3822,7 @@ function loadBadge(a){
 /* ---- proyectos donde se puede registrar apoyo ---- */
 async function loadApoyoProjects(){
   if(apoyoProjects || apoyoLoading) return;
-  if(!window.__me){ apoyoProjects = projects.filter(p => !isClosed(p)).map(p => ({id:p.id, name:p.name})); return; }
+  if(!window.__me){ apoyoProjects = projects.filter(p => !isClosed(p) && !isDesest(p)).map(p => ({id:p.id, name:p.name})); return; }
   apoyoLoading = true;
   try{
     const r = await fetch('/api/proyectos-apoyo', {credentials:'same-origin'});
@@ -3767,7 +3831,7 @@ async function loadApoyoProjects(){
   apoyoLoading = false; render();
 }
 function apoyoChoices(a){
-  const base = apoyoProjects || (window.__me ? [] : projects.filter(p => !isClosed(p)).map(p => ({id:p.id, name:p.name})));
+  const base = apoyoProjects || (window.__me ? [] : projects.filter(p => !isClosed(p) && !isDesest(p)).map(p => ({id:p.id, name:p.name})));
   const own = new Set(analystProjects(a).map(p => p.id));
   return base.filter(x => !own.has(x.id));
 }
@@ -3965,7 +4029,7 @@ function isAdmin(){ return ROLE()==='admin'; }
 function canEdit(){ const r = ROLE(); return r==='admin' || r==='analista'; }
 function canComment(){ const r = ROLE(); return r==='admin' || r==='analista' || r==='po'; }
 
-const TABS_ALL = [['tablero','Tablero'],['proyectos','Proyectos'],['cerrados','Cerrados'],['nuevo','Nuevo proyecto en QA'],['azure','Azure y ANS'],['bitacora','Bitácora diaria'],['ambientes','Ambientes']];
+const TABS_ALL = [['tablero','Tablero'],['proyectos','Proyectos'],['nuevo','Nuevo proyecto en QA'],['azure','Azure y ANS'],['bitacora','Bitácora diaria'],['ambientes','Ambientes']];
 function tabsForRole(){
   const r = ROLE();
   if(r==='po') return [['po','Mis proyectos'],['ambientes','Ambientes']];
@@ -3977,7 +4041,7 @@ function tabAllowed(id){ return tabsForRole().some(t => t[0]===id); }
 function defaultView(){ const r = ROLE(); return r==='po' ? 'po' : (r==='ambientes' || r==='ambientes_dev') ? 'ambientes' : 'tablero'; }
 
 /* Acciones y campos permitidos a los perfiles de solo lectura */
-const RO_ACTS = new Set(['projq-next','projq-prev','projq-clear','amb-env','bit-open-analyst','bit-team','bit-tview','tab','back','open-project','noop','copy','cert-copy','seg-filter','seg-full','seg-full-close','seg-download','file-dl','report-pdf','az-fg','bit-day','bit-open','bit-shift','bit-today','bit-view','bit-month','bit-analyst','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-notice-close','amb-export','amb-si-ok','amb-si-cancel','pcom-add','pcom-del']);
+const RO_ACTS = new Set(['proj-tab','projq-next','projq-prev','projq-clear','amb-env','bit-open-analyst','bit-team','bit-tview','tab','back','open-project','noop','copy','cert-copy','seg-filter','seg-full','seg-full-close','seg-download','file-dl','report-pdf','az-fg','bit-day','bit-open','bit-shift','bit-today','bit-view','bit-month','bit-analyst','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-notice-close','amb-export','amb-si-ok','amb-si-cancel','pcom-add','pcom-del']);
 /* El perfil Ambientes solo gestiona los ambientes de QA */
 const AMB_ACTS = new Set(['tab','noop','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-rec-done','amb-sent','amb-notice-close','amb-export','amb-retry','amb-si-ok','amb-si-cancel']);
 const AMB_FIELDS = new Set(['ambQ','ambEst','ambIssue','ambSiTxt']);
@@ -4119,9 +4183,9 @@ function poCard(p){
 }
 function viewPO(){
   if(!projects.length) return `<div class="panel"><div class="empty">Todavía no tienes proyectos asignados. Cuando el administrador te asigne uno, aquí verás su avance.</div></div>`;
-  const act = projects.filter(p => !isClosed(p)), cer = projects.filter(isClosed);
+  const act = projects.filter(p => !isClosed(p) && !isDesest(p)), cer = projects.filter(isClosed), des = projects.filter(isDesest);
   return `<div class="panel tight"><div class="small">${act.length} proyecto${act.length===1?'':'s'} en curso${cer.length ? ' · ' + cer.length + ' cerrado' + (cer.length===1?'':'s') : ''}. Puedes comentar en cada uno y reportar fallas de ambientes en la pestaña Ambientes.</div></div>
-    ${act.map(poCard).join('')}${cer.length ? `<h3 style="margin:18px 0 8px;">Cerrados</h3>${cer.map(poCard).join('')}` : ''}`;
+    ${act.map(poCard).join('')}${cer.length ? `<h3 style="margin:18px 0 8px;">Cerrados</h3>${cer.map(poCard).join('')}` : ''}${des.length ? `<h3 style="margin:18px 0 8px;">Desestimados</h3>${des.map(poCard).join('')}` : ''}`;
 }
 
 /* ---- ganchos desde onClick / onInput / onChange ---- */
@@ -5606,7 +5670,7 @@ async function azSync(p, force){
   finally{ azBusy.delete(p.id); softRender(); }
 }
 function azMaybeSync(p){
-  if(!azNS || !p || !(p.azureCfg || p.azureTest) || isClosed(p)) return;
+  if(!azNS || !p || !(p.azureCfg || p.azureTest) || isClosed(p) || isDesest(p)) return;
   const d = azBugs.get(p.id), old = (x, err) => !x || err || Date.now() - new Date(x).getTime() > 300000;
   if(!d || (p.azureCfg && old(d.syncedAt, d.error)) || (p.azureTest && old(d.tests && d.tests.syncedAt, d.testsError))) azSync(p, false);
 }
@@ -6066,7 +6130,7 @@ function onClick(e){
       currentView = el.dataset.tab; critForm = null; qaEdit = null; selectedProjectId = null; fullSegId = null; fullSegFilter = ''; mode = null; work = null; certDraft = null; delConfirm = null; segDel = null; segEdit = null; resumeForm = null;
       if(currentView==='azure') ansDraft = null;
       render(); break;
-    case 'open-project': { const op = projects.find(x => x.id===el.dataset.id); currentView = op && isClosed(op) ? 'cerrados' : 'proyectos'; } fullSegId = null; selectedProjectId = el.dataset.id; mode = null; work = null; certDraft = null; delConfirm = null; segDel = null; segEdit = null; resumeForm = null; qaEdit = null; azForm = null; figForm = null; figEdit = null; figDel = null; recForm = null; recUndo = false; seg = newSegForm(); render(); azMaybeSync(projects.find(x => x.id===el.dataset.id)); break;
+    case 'open-project': { const op = projects.find(x => x.id===el.dataset.id); currentView = 'proyectos'; if(op) projTab = projCat(op); } fullSegId = null; selectedProjectId = el.dataset.id; mode = null; work = null; certDraft = null; delConfirm = null; segDel = null; segEdit = null; resumeForm = null; qaEdit = null; azForm = null; figForm = null; figEdit = null; figDel = null; recForm = null; recUndo = false; seg = newSegForm(); render(); azMaybeSync(projects.find(x => x.id===el.dataset.id)); break;
     case 'tp-edit': { const pr = currentProject(); if(pr){ tpForm = tpNew(pr); pruForm = null; render(); } break; }
     case 'tp-cancel': tpForm = null; render(); break;
     case 'tp-test': tpTest(); break;
@@ -6101,7 +6165,12 @@ function onClick(e){
       }).then(() => { azForm = null; const cp = currentProject(); if(cp) delete azMsg[cp.id]; render(); toast('Consulta de Azure quitada'); const np2 = currentProject(); if(np2 && np2.azureCfg) azSync(np2, true); }); break; }
     case 'cert-use-azure': certUseAzure(); break;
     case 'seg-full': currentView = 'cerrados'; selectedProjectId = null; fullSegId = el.dataset.id; fullSegFilter = ''; mode = null; work = null; certDraft = null; render(); window.scrollTo(0,0); break;
-    case 'seg-full-close': fullSegId = null; render(); break;
+    case 'seg-full-close': fullSegId = null; projTab = 'cerrados'; render(); break;
+    case 'proj-tab': if(PROJ_TABS.some(t => t[0]===el.dataset.t)){ projTab = el.dataset.t; selectedProjectId = null; fullSegId = null; render(); } break;
+    case 'des-ask': { const dp = currentProject(); if(dp && canDesest(dp)){ desForm = {pid:dp.id, motivo:''}; render(); const t = document.getElementById('desMotivoIn'); if(t) t.focus(); } break; }
+    case 'des-cancel': desForm = null; render(); break;
+    case 'des-ok': desOk(); break;
+    case 'des-react': desReact(); break;
     case 'seg-filter': fullSegFilter = el.dataset.k || ''; render(); break;
     case 'seg-download': exportNovedades(el.dataset.id); break;
     case 'report-pdf': exportReport(el.dataset.id); break;
@@ -6221,6 +6290,7 @@ function onInput(e){
   if(!roleAllowsField(f)) return;
   if(roleInput(f, el)) return;
   if(bitInput(f, el)) return;
+  if(f==='desMotivo'){ if(desForm) desForm.motivo = el.value; return; }
   if(f==='projQ'){ projQ = el.value; projQIdx = 0; render(); return; }
   if(f.indexOf('amb')===0){ ambInput(f, el); return; }
   if(f.indexOf('car')===0 && (f==='carRaiz' || f==='carUpProy' || f==='carDias' || f==='carInicio')){ carInput(f, el); return; }

@@ -306,7 +306,7 @@ app.get('/api/docs/:col', colOk, wrap(async (req, res) => {
    Excepción: un proyecto con un bug stopper abierto NO cuenta para el límite (está detenido), así que el analista puede recibir otro
    aunque ya tenga 2 abiertos (la pantalla muestra, p. ej., 3/2). */
 const MAX_PROJ_ANALISTA = 2;
-const countsFor = p => !!p && !metrics.isClosed(p) && metrics.isReceived(p);
+const countsFor = p => !!p && !metrics.isClosed(p) && !metrics.isDesest(p) && metrics.isReceived(p);
 async function stoppedProjectIds() {
   const r = await db.q("SELECT DISTINCT data->>'projectId' AS pid FROM docs WHERE col='seguimiento' AND data->>'tipo'='stopper' AND COALESCE(data->>'estado','')<>'resuelto'");
   return new Set(r.rows.map(x => x.pid));
