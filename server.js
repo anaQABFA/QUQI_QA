@@ -275,6 +275,20 @@ async function normAsig(a) {
 const fail = (res, e) => res.status((e && e.status) || 500).json({ error: (e && (e.msg || e.error)) || 'Error.' });
 const same = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
 /* Datos que fija el servidor (no se confía en lo que mande el navegador). */
+/* Ausencias (vacaciones, permisos, incapacidades): el analista solo registra las suyas; el administrador, las de cualquiera. */
+const AUS_TIPOS = ['vacaciones', 'dia_familia', 'permiso', 'incapacidad', 'licencia', 'otro'];
+const ymdOk = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !isNaN(new Date(s + 'T12:00:00Z'));
+function stampAusencia(ctx, op, cur, body) {
+  const b = body || {};
+  const tipo = AUS_TIPOS.includes(b.tipo) ? b.tipo : 'otro';
+  if (!ymdOk(b.desde) || !ymdOk(b.hasta)) throw { status: 400, msg: 'Indica la fecha de inicio y de fin.' };
+  if (b.hasta < b.desde) throw { status: 400, msg: 'La fecha de fin no puede ser anterior a la de inicio.' };
+  if ((new Date(b.hasta) - new Date(b.desde)) / 86400000 > 400) throw { status: 400, msg: 'El rango es demasiado largo.' };
+  const own = ctx.role !== 'admin';
+  const userId = own ? ctx.uid : Number(b.userId), name = own ? ctx.name : String(b.name || '').slice(0, 120);
+  if (!userId) throw { status: 400, msg: 'Elige el analista.' };
+  return { userId, name, tipo, desde: b.desde, hasta: b.hasta, nota: String(b.nota || '').slice(0, 200), by: ctx.name, ts: (cur && cur.ts) || new Date().toISOString() };
+}
 function stampComment(ctx, op, cur, body) {
   const texto = String((body && body.texto) || '').trim().slice(0, 2000);
   if (!texto) throw { status: 400, msg: 'Escribe el comentario.' };
@@ -347,6 +361,7 @@ async function prepWrite(req, op, id) {
   }
   if (col === 'archivos' || col === 'archivos_data') { body = checkFileDoc(col, body); if (col === 'archivos') body.by = ctx.name; }
   if (col === 'comentarios') body = stampComment(ctx, kind, cur, body);
+  if (col === 'ausencias') body = stampAusencia(ctx, kind, cur, body);
   let nxt = op === 'patch' ? store.deepMerge(cur || {}, body) : body;
   if (col === 'projects') {
     if (ctx.role === 'analista') {   /* el analista no cambia quién está asignado */

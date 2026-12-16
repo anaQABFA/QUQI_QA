@@ -56,20 +56,35 @@
   function make(E) {
     const today = E.today;
     const analistaDe = p => (p && p.asignacion && p.asignacion.analista) || null;
+    /* Ausencias (vacaciones, permisos, incapacidades): días hábiles en que el analista no está disponible. */
+    const NOSET = new Set();
+    const ausDe = uid => (E.ausencias && uid != null && E.ausencias.get(String(uid))) || NOSET;
+    const ausDeP = p => { const a = analistaDe(p); return a ? ausDe(a.id) : NOSET; };
+    function ausEntre(set, a, b) { if (!set.size || !a || !b) return 0; let n = 0; set.forEach(d => { if (d >= a && d <= b && E.isBizDay(d)) n++; }); return n; }
+    /* Fin planeado descontando ausencias: cuenta solo días hábiles en que el analista sí está. */
+    function finConAus(ini, plan, set) {
+      if (!ini || !(plan > 0)) return '';
+      if (!set.size) return E.planEnd(ini, plan);
+      let d = ini, n = 0, guard = 0;
+      while (guard++ < 800) { if (E.isBizDay(d) && !set.has(d)) { n++; if (n >= plan) return d; } d = E.addDays(d, 1); }
+      return E.planEnd(ini, plan);
+    }
 
     /* Ventanas de un proyecto (solo fechas, sin descontar congelados). */
     function ventana(p) {
       const received = E.isReceived(p), closed = E.isClosed(p);
       const ini = E.toYmd(p.testStart) || '';
       const plan = Number(p.diasPlan) > 0 ? Number(p.diasPlan) : 0;
-      const pFin = ini && plan ? E.planEnd(ini, plan) : '';
+      const aus = ausDeP(p);
+      const pFinBase = ini && plan ? E.planEnd(ini, plan) : '';
+      const pFin = ini && plan ? finConAus(ini, plan, aus) : '';
       const rec = E.toYmd(p.recibidoEn) || '';
       let rIni = '';
       if (received) { rIni = ini || rec || E.toYmd(p.createdAt) || ''; if (ini && rec && rec > ini) rIni = rec; }
       const cierre = closed ? (E.toYmd(E.closedAt(p)) || today) : '';
       let rFin = '';
       if (rIni && rIni <= today) rFin = closed ? (cierre < rIni ? rIni : cierre) : today;
-      return { received, closed, ini, plan, pFin, rec, rIni, rFin, cierre, est: Number(p.estDias) > 0 ? Number(p.estDias) : 0 };
+      return { received, closed, ini, plan, pFin, pFinBase, aus, rec, rIni, rFin, cierre, est: Number(p.estDias) > 0 ? Number(p.estDias) : 0 };
     }
     const overlap = (a1, a2, b1, b2) => !!a1 && !!a2 && a1 <= b2 && a2 >= b1;
 
@@ -83,23 +98,33 @@
       if (!w.rIni || !w.plan) return null;
       const fin = w.closed && w.cierre && w.cierre < ref ? w.cierre : ref;
       if (fin < w.rIni) return 0;
-      const used = E.bizDaysBetween(w.rIni, fin, true);
+      const used = Math.max(0, E.bizDaysBetween(w.rIni, fin, true) - ausEntre(w.aus, w.rIni, fin));
       return Math.min(1, used / w.plan);
     }
 
     /* Proyectos (no desestimados) de un analista; analistaId null = todos. */
     function deAnalista(projects, aid) {
-      return projects.filter(p => !E.isDesest(p) && (aid == null || (analistaDe(p) && String(analistaDe(p).id) === String(aid))));
+      const sel = a => {
+        if (aid == null) return true;
+        const id = a ? String(a.id) : null;
+        if (Array.isArray(aid)) return id != null && aid.map(String).includes(id);
+        if (typeof aid === 'object') return !(aid.excl || []).map(String).includes(id);
+        return id != null && id === String(aid);
+      };
+      return projects.filter(p => !E.isDesest(p) && sel(analistaDe(p)));
     }
 
     /* Indicadores automáticos de un analista en un mes. */
     function calcMes(projects, aid, ym) {
       const R = monthRange(ym), ref = R.last < today ? R.last : today;
       const mine = deAnalista(projects, aid).map(p => ({ p, w: ventana(p) }));
+      const unico = aid != null && !Array.isArray(aid) && typeof aid !== 'object';
+      let bizMes = 0; for (let d = R.first; d <= R.last; d = E.addDays(d, 1)) if (E.isBizDay(d)) bizMes++;
+      const ausN = unico ? ausEntre(ausDe(aid), R.first, R.last) : 0, ausente = unico && bizMes > 0 && ausN >= bizMes;
       /* planeados: la ventana planeada toca el mes; probados: la ventana real toca el mes (cerrados antes del mes no cuentan) */
       const planeados = mine.filter(x => overlap(x.w.ini, x.w.pFin, R.first, R.last));
       const probados = R.first > today ? [] : mine.filter(x => x.w.rIni && x.w.rIni <= ref && (!x.w.closed || x.w.cierre >= R.first));
-      const ratio = planeados.length ? probados.length / planeados.length : null;
+      const ratio = !ausente && planeados.length ? probados.length / planeados.length : null;
       const finPlan = mine.filter(x => x.w.pFin && x.w.pFin >= R.first && x.w.pFin <= R.last);
       const finOk = finPlan.filter(x => x.w.closed && x.w.cierre && x.w.cierre <= R.last);
       /* % ejecutado vs % esperado de los proyectos en pruebas durante el mes */
@@ -111,23 +136,24 @@
         sumE += eje; sumX += esp; n++;
         det.push({ id: x.p.id, nombre: x.p.name || '', ejecutado: eje, esperado: esp });
       });
-      const planeacion = n && sumX > 0 ? sumE / sumX : null;
+      const planeacion = !ausente && n && sumX > 0 ? sumE / sumX : null;
       return {
-        ym, planeados: planeados.length, probados: probados.length, ratio,
+        ym, planeados: planeados.length, probados: probados.length, probadosIds: probados.map(x => x.p.id), ratio,
         finalizarMes: finPlan.length, finalizadosMes: finOk.length,
         pruebas: ratio == null ? null : escala(ratio),
         planeacion, planeacionN: n, detalle: det,
-        sinDatos: !mine.length
+        sinDatos: !mine.length, ausDias: ausN, ausente
       };
     }
 
     /* Ponderado de un analista o del equipo en un mes. `man` = doc manual del mes. key = id de analista o 'equipo'. */
-    function ponderado(auto, man, key, nombre) {
-      man = man || {};
+    function ponderado(auto, man, key, nombre, opts) {
+      man = man || {}; opts = opts || {};
       const over = pickOver(man.over, key, nombre);
       const kp = {};
       let tot = 0, pesoUsado = 0;
       KPIS.forEach(k => {
+        if (opts.only && !opts.only.includes(k.id)) return;
         let ejec = null, ppto = k.ppto, fuente = 'sin datos', extra = null;
         if (k.id === 'pruebas') {
           if (over.pruebas != null) { ejec = over.pruebas; fuente = 'manual'; }
@@ -136,7 +162,12 @@
           if (over.planeacion != null) { ejec = over.planeacion; fuente = 'manual'; }
           else if (auto && auto.planeacion != null) { ejec = auto.planeacion; fuente = 'QUQI'; }
         } else if (k.id === 'calidad') {
-          const c = pickManual(man.calidad, key, nombre) || {};
+          let c = pickManual(man.calidad, key, nombre) || {};
+          if (key === 'equipo' && !c.prob && man.calidad) {   /* el equipo suma los registros de sus analistas (sin la coordinadora) */
+            const ex = (opts.exclIds || []).map(String); let e = 0, pr = 0;
+            Object.keys(man.calidad).forEach(id => { if (id !== 'equipo' && id.indexOf('n:') !== 0 && !ex.includes(id)) { e += Number(man.calidad[id].err) || 0; pr += Number(man.calidad[id].prob) || 0; } });
+            if (pr > 0) c = { err: e, prob: pr };
+          }
           if (over.calidad != null) { ejec = over.calidad; fuente = 'manual'; }
           else if (c.prob != null && Number(c.prob) > 0) { ejec = 1 - (Number(c.err) || 0) / Number(c.prob); fuente = 'manual'; extra = c; }
           else { ejec = null; fuente = 'sin registro (se asume 100%)'; }
@@ -151,7 +182,7 @@
         kp[k.id] = { id: k.id, ejec, ppto, cum, fuente, extra, pond: k.pond };
         if (cum != null) { tot += cum * k.pond; pesoUsado += k.pond; }
       });
-      return { kpis: kp, ponderado: pesoUsado > 0 ? tot : null, peso: pesoUsado };
+      return { kpis: kp, ponderado: pesoUsado > 0 ? tot / pesoUsado : null, peso: pesoUsado };
     }
     function pickOver(over, key, nombre) {
       if (!over) return {};
@@ -179,8 +210,10 @@
       const R = monthRange(ym);
       const mine = deAnalista(projects, aid).map(p => ({ p, w: ventana(p) }));
       const days = []; for (let d = R.first; d <= R.last; d = E.addDays(d, 1)) if (E.isBizDay(d)) days.push(d);
-      const plan = new Map(), real = new Map(); let totPlan = 0, totReal = 0, diasReal = 0;
+      const plan = new Map(), real = new Map(); let totPlan = 0, totReal = 0, diasReal = 0, diasAus = 0;
+      const aus = (aid != null && !Array.isArray(aid) && typeof aid !== 'object') ? ausDe(aid) : NOSET;
       days.forEach(d => {
+        if (aus.has(d)) { diasAus++; if (d <= today) diasReal++; return; }
         const ap = mine.filter(x => x.w.ini && x.w.pFin && x.w.ini <= d && d <= x.w.pFin);
         ap.forEach(x => plan.set(x.p.id, (plan.get(x.p.id) || 0) + 1 / ap.length));
         if (ap.length) totPlan++;
@@ -196,7 +229,7 @@
       const ids = new Set([...plan.keys(), ...real.keys()]);
       ids.forEach(id => { const o = mine.find(x => x.p.id === id); rows.push({ id, nombre: o ? o.p.name : id, planeado: (plan.get(id) || 0) / n, real: real.has(id) ? real.get(id) / n : (R.first > today ? null : 0) }); });
       rows.sort((a, b) => (b.planeado + (b.real || 0)) - (a.planeado + (a.real || 0)));
-      return { ym, diasHabiles: days.length, diasReales: diasReal, planeado: totPlan / n, real: R.first > today ? null : totReal / n, disponible: Math.max(0, 1 - totPlan / n), rows };
+      return { ym, diasHabiles: days.length, diasReales: diasReal, ausencia: diasAus / n, diasAusente: diasAus, planeado: totPlan / n, real: R.first > today ? null : totReal / n, disponible: Math.max(0, 1 - totPlan / n - diasAus / n), rows };
     }
 
     /* Plan de trabajo: una fila por proyecto no cerrado ni desestimado (y los cerrados en el rango pedido). */
@@ -213,13 +246,37 @@
         const eje = w.received || w.closed ? ejecutadoA(p, w, w.closed && w.cierre && w.cierre < today ? w.cierre : today) : null;
         return {
           id: p.id, nombre: p.name || '', analistaId: a ? String(a.id) : '', analista: a ? a.name : 'Sin analista', estado,
-          recibido: w.rec || '', inicio: w.ini || '', finPlan: w.pFin || '', inicioReal: w.rIni && w.rIni <= today ? w.rIni : '', cierre: w.cierre || '',
+          recibido: w.rec || '', inicio: w.ini || '', finPlan: w.pFin || '', finPlanBase: w.pFinBase || '', conAusencia: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase), inicioReal: w.rIni && w.rIni <= today ? w.rIni : '', cierre: w.cierre || '',
           estDias: w.est, plazo: w.plan, ejecutado: eje, esperado: esp, atraso, hus: (p.historias || []).length
         };
       });
     }
 
-    return { calcMes, ponderado, analistas, carga, plan, ventana, deAnalista };
+    /* Ponderado de la coordinadora: los 3 indicadores del equipo de QA (pesos 40/20/35 llevados a 100%) más dos aportes que se suman:
+       · pruebas: cada proyecto que ella prueba (asignado) o ayuda a probar (apoyo en la bitácora) suma `cfg.bonoProyecto`
+       · automatizaciones: cumplimiento (ejecución ÷ presupuesto) × `cfg.pesoAuto`
+       ctx.coordIds = ids que corresponden a ella entre los analistas; ctx.apoyoPids = proyectos donde registró apoyo ese mes. */
+    function coord(projects, ym, man, cfg, ctx) {
+      cfg = cfg || {}; ctx = ctx || {}; man = man || {};
+      const coordIds = (ctx.coordIds || []).map(String);
+      const equipoSel = { excl: coordIds };
+      const au = calcMes(projects, equipoSel, ym);
+      const base = ponderado(au, man, 'equipo', 'Equipo', { only: ['pruebas', 'calidad', 'planeacion'], exclIds: coordIds });
+      const propios = new Set();
+      coordIds.forEach(id => { const c = calcMes(projects, id, ym); (c.probadosIds || []).forEach(x => propios.add(x)); });
+      const apoyo = (ctx.apoyoPids || []).filter(x => !propios.has(x));
+      const nProy = propios.size + apoyo.length;
+      const bp = Number(cfg.bonoProyecto) || 0, pa = Number(cfg.pesoAuto) || 0;
+      const bonoPruebas = nProy * bp;
+      const a = man.auto || {};
+      const tieneAuto = a.ppto != null && a.ejec != null && Number(a.ppto) > 0;
+      const cumAuto = tieneAuto ? cumplimiento(Number(a.ejec), Number(a.ppto), 0.8, 1.0) : null;
+      const bonoAuto = cumAuto == null ? 0 : cumAuto * pa;
+      const total = base.ponderado == null ? null : base.ponderado + bonoPruebas + bonoAuto;
+      return { au, base, propios: propios.size, apoyo: apoyo.length, nProy, bonoProyecto: bp, bonoPruebas, auto: tieneAuto ? { ppto: Number(a.ppto), ejec: Number(a.ejec), cum: cumAuto } : null, pesoAuto: pa, bonoAuto, total };
+    }
+
+    return { calcMes, ponderado, analistas, carga, plan, ventana, deAnalista, coord, ausDe, ausEntre };
   }
 
   return { KPIS, escala, cumplimiento, sameName, monthRange, addMonths, ymKey, mesLabel, mesCorto, make };
