@@ -449,6 +449,7 @@ app.post('/api/ai/test', adminOnly, wrap(async (req, res) => {
 
 /* ---------- administración ---------- */
 const USER_COLS = 'id, username, name, role, must_change, active, created_at, last_login';
+app.get('/api/indicadores/historico', adminOnly, (req, res) => res.sendFile(path.join(__dirname, 'lib/indicadores_historico.json')));
 app.get('/api/admin/users', adminOnly, wrap(async (req, res) => res.json((await db.q(`SELECT ${USER_COLS} FROM users ORDER BY username`)).rows)));
 app.post('/api/admin/users', adminOnly, wrap(async (req, res) => {
   const b = req.body || {}, username = String(b.username || '').trim().toLowerCase(), name = String(b.name || '').trim();

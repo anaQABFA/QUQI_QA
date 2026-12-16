@@ -167,6 +167,14 @@
   .clkstat{ background:var(--surface-alt); border-radius:10px; padding:8px 10px; }
   .clkstat .v{ font-size:17px; font-weight:700; }
   .clkstat .l{ font-size:11.5px; color:var(--text-secondary); }
+  .clkstat strong{ display:block; font-size:17px; } .clkstat span.small{ display:block; font-size:11.5px; color:var(--text-secondary); }
+  .gantt{ overflow-x:auto; } .ghead{ display:flex; margin-left:210px; border-bottom:1px solid var(--gridline); font-size:11.5px; color:var(--text-secondary); text-transform:capitalize; }
+  .ghead>div{ padding:2px 4px; border-left:1px solid var(--gridline); }
+  .ggroup{ margin-top:10px; } .gname{ font-weight:700; font-size:13px; margin-bottom:4px; }
+  .grow{ display:flex; align-items:center; min-height:24px; } .glabel{ width:210px; flex:0 0 210px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:8px; }
+  .gtrack{ position:relative; flex:1; min-width:420px; height:20px; background:var(--surface-alt); border-radius:6px; }
+  .gbar{ position:absolute; border-radius:4px; } .gbar.plan{ top:2px; height:7px; background:var(--accent-soft); border:1px solid var(--accent); box-sizing:border-box; } .gbar.real{ top:11px; height:7px; background:var(--accent); }
+  .gtoday{ position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--critical); z-index:2; }
   .clk-ok{ background:rgba(31,157,85,0.13); color:var(--good); } .clk-ok .dot{ background:var(--good); }
   .clk-warn{ background:rgba(214,140,20,0.16); color:var(--warn-ink); } .clk-warn .dot{ background:var(--warn-ink); }
   .clk-over{ background:rgba(208,59,59,0.14); color:var(--critical); } .clk-over .dot{ background:var(--critical); }
@@ -477,6 +485,7 @@
 <script src="/vendor/jszip.min.js"></script>
 <script src="/vendor/jspdf.umd.min.js"></script>
 <script src="/shim.js?v=20261112b"></script>
+<script src="/indic.js?v=20261215a"></script>
 <script>
 (function(){
 'use strict';
@@ -1736,7 +1745,7 @@ let pruForm = null, azFilt = {}, tpForm = null;
 let azNS = null, azInfo = null, azBugs = new Map(), azForm = null, azBusy = new Set(), azMsg = {};
 
 let dbNS = null, sampleNS = null, dbAvailable = false, sampleAvailable = false;
-const local = { projects:new Map(), analistas:new Map(), bitacora:new Map(), config:new Map(), seguimiento:new Map(), amb_hojas:new Map(), amb_hist:new Map(), comentarios:new Map(), archivos:new Map(), archivos_data:new Map() };
+const local = { projects:new Map(), analistas:new Map(), bitacora:new Map(), config:new Map(), seguimiento:new Map(), amb_hojas:new Map(), amb_hist:new Map(), comentarios:new Map(), archivos:new Map(), archivos_data:new Map(), indicadores:new Map() };
 let pendingRender = false;
 function newSegForm(tipo, fecha){ return { tipo:tipo||'stopper', fecha:fecha||ymd(new Date()), hu:'', crit:'', bugId:'', texto:'', nuevoTexto:'', codigo:'', desc:'', peso:'', criterios:'', pendiente:true, prio:'', prioNombre:'', ambiente:'', hIni:'', hFin:'', issue:'', casosDis:'', casosOk:'', aspectos:CQ_ASPECTOS, planId:'', suiteId:'', planUrl:'', appAmb:'', bancaUrl:'', iterApp:'', iterBanca:'', bDef:'', bMej:'', bPro:'', bAmb:'', bUx:'', bFun:'', resultado:'' }; }
 let seg = newSegForm();
@@ -1789,6 +1798,8 @@ function ingest(col, list){
     ambHistAll = list; ambApply();
   } else if(col==='comentarios'){
     comentarios = list.map(d => JSON.parse(JSON.stringify(d)));
+  } else if(col==='indicadores'){
+    indDocs = new Map(list.map(d => [d.id, JSON.parse(JSON.stringify(d))]));
   } else if(col==='archivos'){
     archivos = list.map(d => JSON.parse(JSON.stringify(d)));
   } else if(col==='azure_bugs'){
@@ -2246,11 +2257,12 @@ function render(){
   else if(currentView==='proyectos') html = selectedProjectId ? viewProjectDetail() : viewProyectos();
   else if(currentView==='nuevo') html = viewNuevo();
   else if(currentView==='azure') html = viewAzure();
+  else if(currentView==='indicadores') html = viewIndicadores();
   else if(currentView==='bitacora') html = viewBitacora();
   else if(currentView==='ambientes') html = viewAmbientes();
   else if(currentView==='po') html = viewPO();
   app.innerHTML = html;
-  const wrapEl = document.querySelector('.wrap'); if(wrapEl) wrapEl.classList.toggle('wide', currentView==='ambientes' || (currentView==='nuevo' && nuevoModoActual()==='azure'));
+  const wrapEl = document.querySelector('.wrap'); if(wrapEl) wrapEl.classList.toggle('wide', currentView==='ambientes' || currentView==='indicadores' || (currentView==='nuevo' && nuevoModoActual()==='azure'));
   applyRoleUI();
   if(projQ && selectedProjectId && currentView==='proyectos') pqHighlight();
   window.scrollTo(0, y);
@@ -2484,6 +2496,191 @@ function viewProyectos(){
   }
   return `<div class="chipbar" style="margin-bottom:12px;" role="tablist" aria-label="Estado de los proyectos">${chips}</div>${body}`;
 }
+/* ================= Indicadores y plan de trabajo QA ================= */
+let indDocs = new Map(), indTab = 'indicadores', indYm = '', indWho = 'equipo', indPlanWho = 'todos', indGanttYm = '', indForm = null, indBusy = false;
+function indNowYm(){ return ymd(new Date()).slice(0,7); }
+function entregaAt(p, ref){
+  if(!ref) return projectProgress(p);
+  const hs = (p.historias||[]).map(h => {
+    const h2 = JSON.parse(JSON.stringify(h));
+    (h2.criterios||[]).forEach(c => { if(c && typeof c==='object') c.recibido = !!c.recibido && (!c.recibidoEn || toYmdLocal(c.recibidoEn) <= ref); });
+    if(!(h2.criterios||[]).length && h2.estado==='recibida' && h2.recibidaEn && toYmdLocal(h2.recibidaEn) > ref) h2.estado = 'pendiente';
+    return h2;
+  });
+  return projectProgress(Object.assign({}, p, {historias: hs}));
+}
+function indEngine(){
+  return QIND.make({ today: ymd(new Date()), isBizDay, bizDaysBetween, planEnd, addDays: (s,n) => ymd(addDays(parseYmd(s), n)), toYmd: toYmdLocal,
+    isClosed, closedAt, isReceived, isDesest, progressAt: entregaAt,
+    qaNow: p => { const qi = qaInfo(p); return qi && qi.c.valid ? qi.c.cert : null; } });
+}
+const pc1 = r => r==null ? '—' : (Math.round(r*1000)/10).toLocaleString('es-CO',{maximumFractionDigits:1}) + '%';
+function cumBadge(c, txt){ const cls = c==null ? 'badge-pendiente' : (c===0 ? 'ans-incumple' : (c>=1 ? 'ans-cumple' : 'badge-parcial')); return `<span class="badge ${cls}"><span class="dot"></span>${txt}</span>`; }
+function pondBadge(v){ const cls = v==null ? 'badge-pendiente' : (v>=1 ? 'ans-cumple' : (v>=0.8 ? 'badge-parcial' : 'ans-incumple')); return `<span class="badge ${cls}"><span class="dot"></span>${pc1(v)}</span>`; }
+function indManual(ym){ return indDocs.get(ym) || {}; }
+function indTabs(){
+  return `<div class="chipbar" style="margin-bottom:12px;" role="tablist">${[['indicadores','Indicadores'],['plan','Plan de trabajo QA']].map(([id,l]) => `<button class="chipbtn ${indTab===id?'active':''}" data-act="ind-tab" data-t="${id}" type="button" role="tab" aria-selected="${indTab===id}">${l}</button>`).join('')}</div>`;
+}
+function viewIndicadores(){
+  if(!indYm) indYm = indNowYm();
+  return indTabs() + (indTab==='plan' ? viewPlanQA() : viewKpis());
+}
+function indMonthNav(ym, act){
+  return `<div class="flexrow" style="gap:6px;"><button class="btn btn-sm btn-ghost" data-act="${act}" data-d="-1" type="button" aria-label="Mes anterior">◀</button><strong style="min-width:130px;text-align:center;text-transform:capitalize;">${QIND.mesLabel(ym)}</strong><button class="btn btn-sm btn-ghost" data-act="${act}" data-d="1" type="button" aria-label="Mes siguiente">▶</button><button class="btn btn-sm btn-ghost" data-act="${act}" data-d="0" type="button">Hoy</button></div>`;
+}
+function indPeople(M){
+  const an = M.analistas(projects);
+  return an;
+}
+function viewKpis(){
+  const M = indEngine(), an = indPeople(M), man = indManual(indYm);
+  const who = indWho==='equipo' || an.some(a => a.id===indWho) ? indWho : 'equipo';
+  const rowsFor = ym => {
+    const m = indManual(ym);
+    const eq = M.ponderado(M.calcMes(projects, null, ym), m, 'equipo', 'Equipo');
+    const per = an.map(a => ({ a, au: M.calcMes(projects, a.id, ym), }));
+    per.forEach(x => { x.pd = M.ponderado(x.au, m, x.a.id, x.a.name); });
+    return { eq, per, auEq: M.calcMes(projects, null, ym) };
+  };
+  const cur = rowsFor(indYm);
+  const th = '<th style="width:130px;">Analista</th>' + QIND.KPIS.map(k => `<th class="num" title="${escapeHtml(k.nombre + ': ' + k.formula)}" style="white-space:normal;">${escapeHtml(k.corto)}<br><span class="small">${Math.round(k.pond*100)}%</span></th>`).join('') + '<th class="num">Ponderado</th>';
+  const cell = (pd, id) => { const k = pd.kpis[id]; return `<td class="num" data-label="${escapeHtml(QIND.KPIS.find(x=>x.id===id).nombre)}">${cumBadge(k.cum, pc1(k.cum))}<br>${k.ejec==null ? '<span class="small">sin datos</span>' : `<span class="small">ejecución ${id==='negocio' ? pc1(k.ejec/k.ppto) : pc1(k.ejec)}</span>`}</td>`; };
+  const line = (name, pd, key, strong) => `<tr${strong?' class="totrow"':''}><td data-label="Analista">${key ? `<button type="button" class="namebtn" data-act="ind-who" data-id="${escapeHtml(key)}">${escapeHtml(name)}</button>` : '<strong>' + escapeHtml(name) + '</strong>'}</td>${QIND.KPIS.map(k => cell(pd, k.id)).join('')}<td class="num" data-label="Ponderado">${pondBadge(pd.ponderado)}</td></tr>`;
+  const resumen = `<div class="panel"><div class="panel-head"><div><h2>Indicadores del mes</h2><p class="hint">Cumplimiento = ejecución ÷ presupuesto (95%): por debajo del mínimo es 0 y por encima del máximo se topa (120%). Sin tener en cuenta congelamientos, stoppers ni bloqueos por bugs.</p></div>${indMonthNav(indYm, 'ind-mes')}</div>
+    ${an.length ? `<div class="tablewrap"><table class="stack"><thead><tr>${th}</tr></thead><tbody>${cur.per.map(x => line(x.a.name, x.pd, x.a.id)).join('')}${line('Equipo' + (isAdmin() || ROLE()==='pmo' ? '' : ' (según tus proyectos)'), cur.eq, null, true)}</tbody></table></div>` : '<div class="empty">Aún no hay proyectos con analista asignado para calcular indicadores.</div>'}</div>`;
+  /* año del analista o del equipo seleccionado */
+  const y = indYm.slice(0,4), meses = []; for(let m=1;m<=12;m++) meses.push(QIND.ymKey(+y, m));
+  const nombre = who==='equipo' ? 'Equipo' : (an.find(a => a.id===who) || {name:''}).name;
+  const ano = meses.map(ym => { const m = indManual(ym), au = M.calcMes(projects, who==='equipo' ? null : who, ym); const pd = M.ponderado(au, m, who, nombre); const vacio = !au.planeados && !au.probados && !Object.keys(m).length; return { ym, au, pd, vacio }; });
+  const futuro = ym => ym > indNowYm();
+  const fila = k => `<tr><td data-label="Indicador"><strong>${escapeHtml(k.nombre)}</strong><br><span class="small">${Math.round(k.pond*100)}%</span></td>${ano.map(x => { const kk = x.pd.kpis[k.id]; return `<td class="num" data-label="${QIND.mesCorto(x.ym)}">${futuro(x.ym) || x.vacio ? '<span class="small">—</span>' : (kk.cum==null ? '<span class="small">—</span>' : pc1(kk.cum))}</td>`; }).join('')}</tr>`;
+  const anual = `<div class="panel"><div class="panel-head"><div><h2>Año ${y} · ${escapeHtml(nombre)}</h2><p class="hint">Cumplimiento mensual de cada indicador y ponderado. Elige un analista tocando su nombre en la tabla de arriba, o vuelve al <button type="button" class="namebtn" data-act="ind-who" data-id="equipo">equipo</button>.</p></div></div>
+    <div class="tablewrap"><table class="stack"><thead><tr><th>Indicador</th>${meses.map(m => `<th class="num">${QIND.mesCorto(m).split(' ')[0]}</th>`).join('')}</tr></thead><tbody>${QIND.KPIS.map(fila).join('')}
+    <tr class="totrow"><td data-label="Indicador"><strong>Ponderado</strong></td>${ano.map(x => `<td class="num" data-label="${QIND.mesCorto(x.ym)}">${futuro(x.ym) || x.vacio ? '—' : pc1(x.pd.ponderado)}</td>`).join('')}</tr></tbody></table></div></div>`;
+  /* detalle del mes */
+  const au = who==='equipo' ? cur.auEq : (cur.per.find(x => x.a.id===who) || {au:cur.auEq}).au;
+  const det = au.detalle || [];
+  const detalle = `<div class="panel"><div class="panel-head"><div><h2>Cómo salió ${escapeHtml(nombre)} en ${QIND.mesLabel(indYm)}</h2></div></div>
+    <div class="clkstats">
+      <div class="clkstat"><strong>${au.planeados}</strong><span class="small">proyectos planeados en el mes</span></div>
+      <div class="clkstat"><strong>${au.probados}</strong><span class="small">proyectos probados</span></div>
+      <div class="clkstat"><strong>${au.ratio==null ? '—' : pc1(au.ratio)}</strong><span class="small">probados ÷ planeados${au.ratio!=null ? ' → escala ' + pc1(au.pruebas) : ''}</span></div>
+      <div class="clkstat"><strong>${au.finalizadosMes} de ${au.finalizarMes}</strong><span class="small">finalizados de los que debían terminar en el mes</span></div>
+      <div class="clkstat"><strong>${au.planeacion==null ? '—' : pc1(au.planeacion)}</strong><span class="small">avance ejecutado ÷ esperado</span></div>
+    </div>
+    ${det.length ? `<div class="tablewrap" style="margin-top:12px;"><table class="stack"><thead><tr><th>Proyecto</th><th class="num">Ejecutado</th><th class="num">Esperado</th><th class="num">Ejecutado ÷ esperado</th></tr></thead><tbody>${det.map(d => `<tr><td data-label="Proyecto">${escapeHtml(d.nombre)}</td><td class="num" data-label="Ejecutado">${pc1(d.ejecutado)}</td><td class="num" data-label="Esperado">${pc1(d.esperado)}</td><td class="num" data-label="Ejecutado ÷ esperado">${pc1(d.ejecutado/d.esperado)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small" style="margin-top:10px;">No hay proyectos en pruebas con avance esperado en este mes.</div>'}
+    <p class="small" style="margin-top:10px;">Meses pasados: el avance ejecutado se reconstruye con las fechas en que se recibió cada criterio; el mes actual usa el % de QA certificado (o la entrega si aún no hay conteo de pruebas).</p></div>`;
+  return resumen + anual + detalle + (isAdmin() ? indManualPanel(an, M) : '');
+}
+function indManualPanel(an, M){
+  const man = indManual(indYm), f = indForm && indForm.ym===indYm ? indForm : (indForm = { ym: indYm, cal:{}, negPpto: man.negocio && man.negocio.ppto!=null ? String(man.negocio.ppto) : '', negEjec: man.negocio && man.negocio.ejec!=null ? String(man.negocio.ejec) : '' }, indForm);
+  const calOf = a => { const c = (man.calidad && man.calidad[a.id]) || {}; const v = f.cal[a.id] || (f.cal[a.id] = { err: c.err!=null ? String(c.err) : '', prob: c.prob!=null ? String(c.prob) : '' }); return v; };
+  const rows = an.map(a => { const v = calOf(a); return `<tr><td data-label="Analista">${escapeHtml(a.name)}</td>
+    <td data-label="Errores atribuibles a QA"><input type="number" min="0" step="1" data-f="indErr" data-id="${escapeHtml(a.id)}" value="${escapeHtml(v.err)}" style="max-width:110px;" /></td>
+    <td data-label="Temas probados con emergencia"><input type="number" min="0" step="1" data-f="indProb" data-id="${escapeHtml(a.id)}" value="${escapeHtml(v.prob)}" style="max-width:110px;" /></td></tr>`; }).join('');
+  const hist = (man.hist || indHistLoaded()) ? '' : `<button class="btn btn-sm" data-act="ind-hist" type="button" ${indBusy?'disabled':''}>Cargar histórico 2025–2026 del Excel</button>`;
+  return `<div class="panel"><div class="panel-head"><div><h2>Datos manuales de ${QIND.mesLabel(indYm)}</h2><p class="hint">Lo que QUQI no puede calcular: la calidad en producción (viene del análisis de control de cambios) y el presupuesto de junta. Si dejas vacío se asume 100%, como en el Excel.</p></div>${hist}</div>
+    ${an.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Analista</th><th>Errores atribuibles a QA</th><th>Temas probados con RFC de emergencia</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
+    <div class="rowgrid g3" style="margin-top:12px;"><div><label class="field-label" style="margin-top:0;">Presupuesto de junta (presupuesto)</label><input type="number" min="0" step="1" data-f="indNegPpto" value="${escapeHtml(f.negPpto)}" /></div>
+      <div><label class="field-label" style="margin-top:0;">Presupuesto de junta (ejecución)</label><input type="number" min="0" step="1" data-f="indNegEjec" value="${escapeHtml(f.negEjec)}" /></div></div>
+    <div class="flexrow" style="margin-top:12px;"><button class="btn btn-primary" data-act="ind-save" type="button" ${indBusy?'disabled':''}>${indBusy ? 'Guardando…' : 'Guardar datos del mes'}</button></div></div>`;
+}
+function indHistLoaded(){ return Array.from(indDocs.values()).some(d => d && d.over && Object.keys(d.over).length); }
+async function indSave(){
+  if(!isAdmin() || !indForm || indBusy) return; indBusy = true; render();
+  try{
+    const cal = {}; Object.keys(indForm.cal).forEach(id => { const v = indForm.cal[id]; if(v.err!=='' || v.prob!=='') cal[id] = { err: Number(v.err)||0, prob: Number(v.prob)||0 }; });
+    const cur = indManual(indForm.ym), data = JSON.parse(JSON.stringify(cur));
+    data.calidad = Object.assign({}, cur.calidad || {}, cal);
+    Object.keys(data.calidad).forEach(id => { const v = indForm.cal[id]; if(v && v.err==='' && v.prob==='') delete data.calidad[id]; });
+    if(indForm.negPpto!=='' && indForm.negEjec!=='') data.negocio = { ppto: Number(indForm.negPpto), ejec: Number(indForm.negEjec) }; else delete data.negocio;
+    data.ym = indForm.ym;
+    await stSet('indicadores', indForm.ym, data); indDocs.set(indForm.ym, data); toast('Datos del mes guardados');
+  }catch(e){ toast('No se pudo guardar: ' + (e && e.message || e)); }
+  indBusy = false; render();
+}
+async function indImportHist(){
+  if(!isAdmin() || indBusy) return; indBusy = true; render();
+  try{
+    const r = await fetch('/api/indicadores/historico', {cache:'no-store', credentials:'same-origin'}); if(!r.ok) throw new Error('No se encontró el archivo del histórico.');
+    const H = await r.json(); let n = 0;
+    for(const ym of Object.keys(H)){
+      const cur = indManual(ym), data = JSON.parse(JSON.stringify(cur)); data.ym = ym; data.over = Object.assign({}, data.over || {});
+      Object.keys(H[ym]).forEach(k => { data.over[k] = Object.assign({}, data.over[k] || {}, H[ym][k]); });
+      await stSet('indicadores', ym, data); indDocs.set(ym, data); n++;
+    }
+    toast('Histórico cargado: ' + n + ' meses');
+  }catch(e){ toast('No se pudo cargar el histórico: ' + (e && e.message || e)); }
+  indBusy = false; render();
+}
+/* ---------- plan de trabajo ---------- */
+const ESTADO_PLAN = { en_pruebas:['En pruebas','badge-activo'], proximo:['Próximo a probar','badge-parcial'], backlog:['Backlog QA','badge-pendiente'], cerrado:['Cerrado','badge-certificado'] };
+function viewPlanQA(){
+  const M = indEngine(), an = indPeople(M);
+  const who = indPlanWho==='todos' || an.some(a => a.id===indPlanWho) ? indPlanWho : 'todos';
+  const all = M.plan(projects).filter(r => who==='todos' || r.analistaId===who);
+  const abiertos = all.filter(r => r.estado!=='cerrado'), today = ymd(new Date());
+  const chips = [['todos','Todos']].concat(an.map(a => [a.id, a.name])).map(([id,l]) => `<button class="chipbtn ${who===id?'active':''}" data-act="ind-pwho" data-id="${escapeHtml(id)}" type="button">${escapeHtml(l)}</button>`).join('');
+  /* carga por mes: 1 atrás + 5 adelante */
+  const meses = []; for(let i=-1;i<=4;i++) meses.push(QIND.addMonths(indNowYm(), i));
+  const cargaRows = (who==='todos' ? an : an.filter(a => a.id===who)).map(a => ({ a, c: meses.map(ym => M.carga(projects, a.id, ym)) }));
+  const cargaHtml = `<div class="panel"><div class="panel-head"><div><h2>Carga por analista</h2><p class="hint">Fracción de los días hábiles del mes que cada analista tiene ocupada (cada día se reparte en partes iguales entre sus proyectos activos). «Real» solo hasta hoy; en el Excel esto eran los colores del cronograma.</p></div></div>
+    ${cargaRows.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Analista</th>${meses.map(m => `<th class="num">${QIND.mesCorto(m)}</th>`).join('')}</tr></thead><tbody>${cargaRows.map(r => `<tr><td data-label="Analista">${escapeHtml(r.a.name)}</td>${r.c.map((c,i) => `<td class="num" data-label="${QIND.mesCorto(meses[i])}"><strong>${pc1(c.planeado)}</strong> <span class="small">plan</span>${c.real==null ? '' : `<br><span class="small">${pc1(c.real)} real</span>`}<br><span class="small">libre según plan: ${pc1(c.disponible)}</span></td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">Sin analistas con proyectos.</div>'}</div>`;
+  /* cronograma (gantt) */
+  const g0 = (indGanttYm || indNowYm()), gFirst = g0 + '-01', gLastYm = QIND.addMonths(g0, 3), gLast = QIND.monthRange(gLastYm).last;
+  const span = Math.max(1, Math.round((parseYmd(gLast) - parseYmd(gFirst)) / 86400000) + 1);
+  const pos = d => Math.max(0, Math.min(100, (Math.round((parseYmd(d) - parseYmd(gFirst)) / 86400000)) / span * 100));
+  const bar = (a, b, cls, title) => { if(!a || !b || b < gFirst || a > gLast) return ''; const l = pos(a < gFirst ? gFirst : a), r = Math.max(l + 0.6, pos(b > gLast ? gLast : b) + 100/span); return `<div class="gbar ${cls}" style="left:${l}%;width:${Math.min(100-l, r-l)}%;" title="${escapeHtml(title)}"></div>`; };
+  const gm = []; for(let i=0;i<4;i++) gm.push(QIND.addMonths(g0, i));
+  const head = `<div class="ghead">${gm.map(m => { const days = QIND.monthRange(m).last.slice(8); return `<div style="flex:${days};">${QIND.mesCorto(m)}</div>`; }).join('')}</div>`;
+  const tl = today >= gFirst && today <= gLast ? `<div class="gtoday" style="left:${pos(today)}%;" title="Hoy"></div>` : '';
+  const grupos = (who==='todos' ? an : an.filter(a => a.id===who)).map(a => {
+    const rs = abiertos.filter(r => r.analistaId===a.id && (r.inicio || r.inicioReal));
+    if(!rs.length) return '';
+    return `<div class="ggroup"><div class="gname">${escapeHtml(a.name)}</div>${rs.map(r => `<div class="grow"><div class="glabel" title="${escapeHtml(r.nombre)}">${escapeHtml(r.nombre)}</div><div class="gtrack">${tl}${bar(r.inicio, r.finPlan, 'plan', 'Planeado: ' + fmtDay(r.inicio) + ' → ' + fmtDay(r.finPlan))}${bar(r.inicioReal, r.cierre || today, 'real', 'Real: ' + fmtDay(r.inicioReal) + ' → ' + fmtDay(r.cierre || today))}</div></div>`).join('')}</div>`;
+  }).join('');
+  const gantt = `<div class="panel"><div class="panel-head"><div><h2>Cronograma</h2><p class="hint">Barra clara = fechas planeadas (inicio de pruebas → fin planeado). Barra azul = lo real (desde que se recibió hasta hoy o hasta el cierre).</p></div>${indMonthNav(g0, 'ind-gmes')}</div>
+    ${grupos ? `<div class="gantt">${head}${grupos}</div>` : '<div class="empty">No hay proyectos con fechas en este rango.</div>'}</div>`;
+  /* tabla de proyectos */
+  const orden = { en_pruebas:0, proximo:1, backlog:2 };
+  const conFecha = abiertos.filter(r => r.estado!=='backlog' || r.inicio).sort((x,y) => (orden[x.estado]-orden[y.estado]) || (x.finPlan||'9').localeCompare(y.finPlan||'9') || x.nombre.localeCompare(y.nombre,'es'));
+  const tbl = rs => rs.map(r => { const [lab, cls] = ESTADO_PLAN[r.estado]; return `<tr><td data-label="Proyecto"><button type="button" class="namebtn" data-act="open-project" data-id="${escapeHtml(r.id)}">${escapeHtml(r.nombre)}</button></td><td data-label="Analista">${escapeHtml(r.analista)}</td><td data-label="Estado"><span class="badge ${cls}"><span class="dot"></span>${lab}</span></td>
+    <td data-label="Recibido">${r.recibido ? fmtDay(r.recibido) : '—'}</td><td data-label="Inicio pruebas">${r.inicio ? fmtDay(r.inicio) : '—'}</td><td data-label="Fin planeado">${r.finPlan ? fmtDay(r.finPlan) : '—'}</td>
+    <td class="num" data-label="Estimación">${r.estDias || '—'}${r.plazo ? ' / ' + r.plazo : ''}</td><td class="num" data-label="Avance">${r.ejecutado==null ? '—' : pc1(r.ejecutado)}${r.esperado ? ' <span class="small">de ' + pc1(r.esperado) + ' esperado</span>' : ''}</td>
+    <td class="num" data-label="Atraso">${r.atraso ? `<span class="badge ans-incumple"><span class="dot"></span>${r.atraso} d</span>` : '—'}</td></tr>`; }).join('');
+  const heads = '<th>Proyecto</th><th>Analista</th><th>Estado</th><th>Recibido</th><th>Inicio pruebas</th><th>Fin planeado</th><th class="num">Estimado / plazo (días)</th><th class="num">Avance</th><th class="num">Atraso</th>';
+  const tabla = `<div class="panel"><div class="panel-head"><div><h2>Proyectos que vienen y cuándo terminan</h2><p class="hint">Los que están en pruebas, los próximos y los del backlog que ya tienen fecha. Atraso = días hábiles después del fin planeado sin cerrar.</p></div></div>
+    ${conFecha.length ? `<div class="tablewrap"><table class="stack"><thead><tr>${heads}</tr></thead><tbody>${tbl(conFecha)}</tbody></table></div>` : '<div class="empty">No hay proyectos en curso.</div>'}</div>`;
+  const sinFecha = abiertos.filter(r => r.estado==='backlog' && !r.inicio).sort((x,y) => x.analista.localeCompare(y.analista,'es') || x.nombre.localeCompare(y.nombre,'es'));
+  const totEst = sinFecha.reduce((s,r) => s + (r.estDias||0), 0);
+  const backlog = `<div class="panel"><div class="panel-head"><div><h2>Backlog QA con estimaciones</h2><p class="hint">Proyectos cargados que aún no tienen fecha de inicio. ${sinFecha.length} proyecto${sinFecha.length===1?'':'s'} · ${totEst} día${totEst===1?'':'s'} hábil${totEst===1?'':'es'} estimado${totEst===1?'':'s'}.</p></div></div>
+    ${sinFecha.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Proyecto</th><th>Analista</th><th class="num">HU</th><th class="num">Estimación (días)</th></tr></thead><tbody>${sinFecha.map(r => `<tr><td data-label="Proyecto"><button type="button" class="namebtn" data-act="open-project" data-id="${escapeHtml(r.id)}">${escapeHtml(r.nombre)}</button></td><td data-label="Analista">${escapeHtml(r.analista)}</td><td class="num" data-label="HU">${r.hus}</td><td class="num" data-label="Estimación">${r.estDias || '<span class="small">sin estimar</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay proyectos en el backlog sin fecha.</div>'}</div>`;
+  /* consolidado del mes: esfuerzo por proyecto (reemplaza la hoja Consolidado) */
+  const cons = (who==='todos' ? an : an.filter(a => a.id===who)).map(a => ({ a, c: M.carga(projects, a.id, indYm) })).filter(x => x.c.rows.length);
+  const consolidado = `<div class="panel"><div class="panel-head"><div><h2>Esfuerzo por proyecto · ${QIND.mesLabel(indYm)}</h2><p class="hint">Equivale a la hoja «Consolidado»: fracción del mes que cada analista dedica (plan) y dedicó (real) a cada proyecto.</p></div>${indMonthNav(indYm, 'ind-mes')}</div>
+    ${cons.length ? cons.map(x => `<div class="tablewrap" style="margin-bottom:12px;"><table class="stack"><thead><tr><th>${escapeHtml(x.a.name)}</th><th class="num">Esfuerzo planeado</th><th class="num">Esfuerzo real</th></tr></thead><tbody>${x.c.rows.map(r => `<tr><td data-label="Proyecto">${escapeHtml(r.nombre)}</td><td class="num" data-label="Esfuerzo planeado">${pc1(r.planeado)}</td><td class="num" data-label="Esfuerzo real">${r.real==null ? '—' : pc1(r.real)}</td></tr>`).join('')}</tbody><tfoot><tr class="totrow"><td><strong>Total</strong> <span class="small">· disponible ${pc1(x.c.disponible)}</span></td><td class="num"><strong>${pc1(x.c.planeado)}</strong></td><td class="num"><strong>${x.c.real==null ? '—' : pc1(x.c.real)}</strong></td></tr></tfoot></table></div>`).join('') : '<div class="empty">Sin proyectos con fechas en este mes.</div>'}</div>`;
+  return `<div class="chipbar" style="margin-bottom:12px;">${chips}</div>${cargaHtml}${gantt}${tabla}${backlog}${consolidado}`;
+}
+function indClick(act, el){
+  switch(act){
+    case 'ind-tab': indTab = el.dataset.t==='plan' ? 'plan' : 'indicadores'; render(); return true;
+    case 'ind-mes': { const d = Number(el.dataset.d); indYm = d===0 ? indNowYm() : QIND.addMonths(indYm || indNowYm(), d); indForm = null; render(); return true; }
+    case 'ind-gmes': { const d = Number(el.dataset.d); indGanttYm = d===0 ? indNowYm() : QIND.addMonths(indGanttYm || indNowYm(), d); render(); return true; }
+    case 'ind-who': indWho = el.dataset.id || 'equipo'; render(); return true;
+    case 'ind-pwho': indPlanWho = el.dataset.id || 'todos'; render(); return true;
+    case 'ind-save': indSave(); return true;
+    case 'ind-hist': indImportHist(); return true;
+  }
+  return false;
+}
+function indInput(f, el){
+  if(!isAdmin() || !indForm) return;
+  const id = el.dataset.id;
+  if(f==='indErr' || f==='indProb'){ const v = indForm.cal[id] || (indForm.cal[id] = {err:'', prob:''}); v[f==='indErr' ? 'err' : 'prob'] = el.value; }
+  else if(f==='indNegPpto') indForm.negPpto = el.value;
+  else if(f==='indNegEjec') indForm.negEjec = el.value;
+}
+
 /* ---- pestaña Cerrados ---- */
 function closedCard(p){
   const entries = segs.filter(e => e.projectId===p.id), fz = freezeInfo(entries, ymd(new Date())), ab = ambBlockInfo(entries);
@@ -4029,7 +4226,7 @@ function isAdmin(){ return ROLE()==='admin'; }
 function canEdit(){ const r = ROLE(); return r==='admin' || r==='analista'; }
 function canComment(){ const r = ROLE(); return r==='admin' || r==='analista' || r==='po'; }
 
-const TABS_ALL = [['tablero','Tablero'],['proyectos','Proyectos'],['nuevo','Nuevo proyecto en QA'],['azure','Azure y ANS'],['bitacora','Bitácora diaria'],['ambientes','Ambientes']];
+const TABS_ALL = [['tablero','Tablero'],['proyectos','Proyectos'],['nuevo','Nuevo proyecto en QA'],['azure','Azure y ANS'],['indicadores','Indicadores'],['bitacora','Bitácora diaria'],['ambientes','Ambientes']];
 function tabsForRole(){
   const r = ROLE();
   if(r==='po') return [['po','Mis proyectos'],['ambientes','Ambientes']];
@@ -4041,7 +4238,7 @@ function tabAllowed(id){ return tabsForRole().some(t => t[0]===id); }
 function defaultView(){ const r = ROLE(); return r==='po' ? 'po' : (r==='ambientes' || r==='ambientes_dev') ? 'ambientes' : 'tablero'; }
 
 /* Acciones y campos permitidos a los perfiles de solo lectura */
-const RO_ACTS = new Set(['proj-tab','projq-next','projq-prev','projq-clear','amb-env','bit-open-analyst','bit-team','bit-tview','tab','back','open-project','noop','copy','cert-copy','seg-filter','seg-full','seg-full-close','seg-download','file-dl','report-pdf','az-fg','bit-day','bit-open','bit-shift','bit-today','bit-view','bit-month','bit-analyst','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-notice-close','amb-export','amb-si-ok','amb-si-cancel','pcom-add','pcom-del']);
+const RO_ACTS = new Set(['ind-tab','ind-mes','ind-gmes','ind-who','ind-pwho','proj-tab','projq-next','projq-prev','projq-clear','amb-env','bit-open-analyst','bit-team','bit-tview','tab','back','open-project','noop','copy','cert-copy','seg-filter','seg-full','seg-full-close','seg-download','file-dl','report-pdf','az-fg','bit-day','bit-open','bit-shift','bit-today','bit-view','bit-month','bit-analyst','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-notice-close','amb-export','amb-si-ok','amb-si-cancel','pcom-add','pcom-del']);
 /* El perfil Ambientes solo gestiona los ambientes de QA */
 const AMB_ACTS = new Set(['tab','noop','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-rec-done','amb-sent','amb-notice-close','amb-export','amb-retry','amb-si-ok','amb-si-cancel']);
 const AMB_FIELDS = new Set(['ambQ','ambEst','ambIssue','ambSiTxt']);
@@ -6117,6 +6314,7 @@ function onClick(e){
   if(act==='nuevo-modo'){ nuevoModo = el.dataset.m==='manual' ? 'manual' : 'azure'; render(); window.scrollTo(0,0); return; }
   if(act==='tab' && el.dataset.tab==='nuevo') loadRoster().then(() => { if(currentView==='nuevo') render(); });
   if(roleClick(act, el)) return;
+  if(act.indexOf('ind-')===0 && indClick(act, el)) return;
   if(bitClick(act, el)) return;
   if(act.indexOf('amb-')===0){ ambClick(act, el); return; }
   if(act.indexOf('cargue-')===0){ carClick(act, el); return; }
@@ -6290,6 +6488,7 @@ function onInput(e){
   if(!roleAllowsField(f)) return;
   if(roleInput(f, el)) return;
   if(bitInput(f, el)) return;
+  if(f.indexOf('ind')===0 && /^ind(Err|Prob|NegPpto|NegEjec)$/.test(f)){ indInput(f, el); return; }
   if(f==='desMotivo'){ if(desForm) desForm.motivo = el.value; return; }
   if(f==='projQ'){ projQ = el.value; projQIdx = 0; render(); return; }
   if(f.indexOf('amb')===0){ ambInput(f, el); return; }
@@ -6442,6 +6641,7 @@ async function boot(){
     sub('amb_hist', dbNS.collection('amb_hist').orderBy('fecha','desc').limit(1000));
     sub('comentarios', dbNS.collection('comentarios').orderBy('ts','asc').limit(3000));
     sub('archivos', dbNS.collection('archivos').limit(1000));
+    if(ROLE()!=='po' && ROLE()!=='ambientes' && ROLE()!=='ambientes_dev') sub('indicadores', dbNS.collection('indicadores').limit(60));
     if(azNS || ROLE()==='po') sub('azure_bugs', dbNS.collection('azure_bugs').limit(400));
   }
 }

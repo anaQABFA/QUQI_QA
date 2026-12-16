@@ -1,0 +1,226 @@
+/* Indicadores de QA y plan de trabajo: lógica pura (sin DOM). La usa app.html y la prueba de Node.
+   Replica la hoja «Indicadores» del Excel «Plan de trabajo QA», pero calculada con los proyectos de QUQI (sin colores).
+   Como pidió Ana: NO se tienen en cuenta congelamientos, stoppers ni proyectos bloqueados por bugs. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.QIND = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  /* KPIs del Excel: ponderación, mínimo y máximo (cumplimiento = ejecución / presupuesto, con piso y techo). */
+  const KPIS = [
+    { id: 'pruebas',    corto: 'Pruebas realizadas', nombre: 'Cumplimiento en la realización de pruebas', formula: 'Proyectos probados ÷ proyectos planeados (con la escala 0–150%)', pond: 0.40, min: 0.95, max: 1.2, ppto: 0.95, auto: true },
+    { id: 'calidad',    corto: 'Calidad en producción', nombre: 'Calidad en la puesta en producción',        formula: '1 − (errores atribuibles a QA ÷ temas probados con RFC de emergencia)', pond: 0.20, min: 0.95, max: 1.2, ppto: 0.95, manual: true },
+    { id: 'planeacion', corto: 'Ejecución de la planeación', nombre: 'Cumplimiento en la ejecución de la planeación', formula: '% de avance ejecutado ÷ % de avance esperado de los proyectos', pond: 0.35, min: 0.95, max: 1.2, ppto: 0.95, auto: true },
+    { id: 'negocio',    corto: 'Presupuesto de junta', nombre: 'Cumplimiento de presupuesto de junta',      formula: 'Ejecución ÷ presupuesto', pond: 0.05, min: 0.8, max: 1.0, ppto: null, manual: true }
+  ];
+
+  /* Escala del Excel (Consolidado 2026): ratio → ponderación final. */
+  function escala(r) {
+    if (r == null || !isFinite(r)) return null;
+    if (r >= 1.51) return 1.5;
+    if (r >= 1.11) return 1.3;
+    if (r > 1) return 1.1;
+    if (r === 1) return 1;
+    if (r >= 0.8) return 0.9;
+    return 0;
+  }
+  /* Cumplimiento = ejecución/presupuesto; por debajo del mínimo es 0 y por encima del máximo se topa en el máximo.
+     Sin presupuesto o sin ejecución el Excel devuelve 1 (IFERROR). */
+  function cumplimiento(ejec, ppto, min, max) {
+    if (ejec == null || ppto == null || !(ppto > 0)) return 1;
+    const r = ejec / ppto;
+    if (min == null || max == null) return r;
+    if (r < min) return 0;
+    if (r > max) return max;
+    return r;
+  }
+  const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
+  /* «Ana Maria Cortes» y «Ana Cortés» son la misma persona: mismo primer nombre y mismo último apellido. */
+  function sameName(a, b) { const x = norm(a), y = norm(b); return !!x.length && !!y.length && x[0] === y[0] && x[x.length - 1] === y[y.length - 1]; }
+  const pad = n => (n < 10 ? '0' : '') + n;
+  const ymKey = (y, m) => y + '-' + pad(m);
+  function monthRange(ym) {
+    const y = +ym.slice(0, 4), m = +ym.slice(5, 7);
+    const last = new Date(y, m, 0).getDate();
+    return { y, m, first: ym + '-01', last: ym + '-' + pad(last) };
+  }
+  function addMonths(ym, n) { const y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1 + n; return ymKey(y + Math.floor(m / 12), ((m % 12) + 12) % 12 + 1); }
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const mesLabel = ym => MESES[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4);
+  const mesCorto = ym => MESES[+ym.slice(5, 7) - 1].slice(0, 3) + ' ' + ym.slice(2, 4);
+
+  /* E: dependencias de la aplicación.
+     isBizDay(ymd) · bizDaysBetween(a,b,inclusivo) · planEnd(inicio,dias) · toYmd(valor) · isClosed(p) · closedAt(p) · isReceived(p) · isDesest(p)
+     progressAt(p, ymd|null) → % de entrega (0–100) a esa fecha (null = hoy) · qaNow(p) → % de QA certificado actual o null · today (ymd) · addDays(ymd,n) */
+  function make(E) {
+    const today = E.today;
+    const analistaDe = p => (p && p.asignacion && p.asignacion.analista) || null;
+
+    /* Ventanas de un proyecto (solo fechas, sin descontar congelados). */
+    function ventana(p) {
+      const received = E.isReceived(p), closed = E.isClosed(p);
+      const ini = E.toYmd(p.testStart) || '';
+      const plan = Number(p.diasPlan) > 0 ? Number(p.diasPlan) : 0;
+      const pFin = ini && plan ? E.planEnd(ini, plan) : '';
+      const rec = E.toYmd(p.recibidoEn) || '';
+      let rIni = '';
+      if (received) { rIni = ini || rec || E.toYmd(p.createdAt) || ''; if (ini && rec && rec > ini) rIni = rec; }
+      const cierre = closed ? (E.toYmd(E.closedAt(p)) || today) : '';
+      let rFin = '';
+      if (rIni && rIni <= today) rFin = closed ? (cierre < rIni ? rIni : cierre) : today;
+      return { received, closed, ini, plan, pFin, rec, rIni, rFin, cierre, est: Number(p.estDias) > 0 ? Number(p.estDias) : 0 };
+    }
+    const overlap = (a1, a2, b1, b2) => !!a1 && !!a2 && a1 <= b2 && a2 >= b1;
+
+    /* % ejecutado y % esperado de un proyecto a una fecha de corte (0..1). */
+    function ejecutadoA(p, w, ref) {
+      if (w.closed && w.cierre && w.cierre <= ref) return 1;
+      if (ref >= today) { const q = E.qaNow(p); return (q != null ? q : E.progressAt(p, null)) / 100; }
+      return E.progressAt(p, ref) / 100;
+    }
+    function esperadoA(w, ref) {
+      if (!w.rIni || !w.plan) return null;
+      const fin = w.closed && w.cierre && w.cierre < ref ? w.cierre : ref;
+      if (fin < w.rIni) return 0;
+      const used = E.bizDaysBetween(w.rIni, fin, true);
+      return Math.min(1, used / w.plan);
+    }
+
+    /* Proyectos (no desestimados) de un analista; analistaId null = todos. */
+    function deAnalista(projects, aid) {
+      return projects.filter(p => !E.isDesest(p) && (aid == null || (analistaDe(p) && String(analistaDe(p).id) === String(aid))));
+    }
+
+    /* Indicadores automáticos de un analista en un mes. */
+    function calcMes(projects, aid, ym) {
+      const R = monthRange(ym), ref = R.last < today ? R.last : today;
+      const mine = deAnalista(projects, aid).map(p => ({ p, w: ventana(p) }));
+      /* planeados: la ventana planeada toca el mes; probados: la ventana real toca el mes (cerrados antes del mes no cuentan) */
+      const planeados = mine.filter(x => overlap(x.w.ini, x.w.pFin, R.first, R.last));
+      const probados = R.first > today ? [] : mine.filter(x => x.w.rIni && x.w.rIni <= ref && (!x.w.closed || x.w.cierre >= R.first));
+      const ratio = planeados.length ? probados.length / planeados.length : null;
+      const finPlan = mine.filter(x => x.w.pFin && x.w.pFin >= R.first && x.w.pFin <= R.last);
+      const finOk = finPlan.filter(x => x.w.closed && x.w.cierre && x.w.cierre <= R.last);
+      /* % ejecutado vs % esperado de los proyectos en pruebas durante el mes */
+      let sumE = 0, sumX = 0, n = 0; const det = [];
+      probados.forEach(x => {
+        if (R.first > today) return;
+        const esp = esperadoA(x.w, ref); if (esp == null || esp <= 0) return;
+        const eje = ejecutadoA(x.p, x.w, ref);
+        sumE += eje; sumX += esp; n++;
+        det.push({ id: x.p.id, nombre: x.p.name || '', ejecutado: eje, esperado: esp });
+      });
+      const planeacion = n && sumX > 0 ? sumE / sumX : null;
+      return {
+        ym, planeados: planeados.length, probados: probados.length, ratio,
+        finalizarMes: finPlan.length, finalizadosMes: finOk.length,
+        pruebas: ratio == null ? null : escala(ratio),
+        planeacion, planeacionN: n, detalle: det,
+        sinDatos: !mine.length
+      };
+    }
+
+    /* Ponderado de un analista o del equipo en un mes. `man` = doc manual del mes. key = id de analista o 'equipo'. */
+    function ponderado(auto, man, key, nombre) {
+      man = man || {};
+      const over = pickOver(man.over, key, nombre);
+      const kp = {};
+      let tot = 0, pesoUsado = 0;
+      KPIS.forEach(k => {
+        let ejec = null, ppto = k.ppto, fuente = 'sin datos', extra = null;
+        if (k.id === 'pruebas') {
+          if (over.pruebas != null) { ejec = over.pruebas; fuente = 'manual'; }
+          else if (auto && auto.pruebas != null) { ejec = auto.pruebas; fuente = 'QUQI'; }
+        } else if (k.id === 'planeacion') {
+          if (over.planeacion != null) { ejec = over.planeacion; fuente = 'manual'; }
+          else if (auto && auto.planeacion != null) { ejec = auto.planeacion; fuente = 'QUQI'; }
+        } else if (k.id === 'calidad') {
+          const c = pickManual(man.calidad, key, nombre) || {};
+          if (over.calidad != null) { ejec = over.calidad; fuente = 'manual'; }
+          else if (c.prob != null && Number(c.prob) > 0) { ejec = 1 - (Number(c.err) || 0) / Number(c.prob); fuente = 'manual'; extra = c; }
+          else { ejec = null; fuente = 'sin registro (se asume 100%)'; }
+        } else if (k.id === 'negocio') {
+          const nn = man.negocio || {};
+          const ov = over.neg_ppto != null ? { ppto: over.neg_ppto, ejec: over.neg_ejec } : nn;
+          if (ov.ppto != null && ov.ejec != null && Number(ov.ppto) > 0) { ppto = Number(ov.ppto); ejec = Number(ov.ejec); fuente = 'manual'; }
+          else fuente = 'sin registro (se asume 100%)';
+        }
+        const manualSin = k.manual && ejec == null;
+        const cum = ejec == null ? (manualSin ? 1 : null) : cumplimiento(ejec, ppto, k.min, k.max);
+        kp[k.id] = { id: k.id, ejec, ppto, cum, fuente, extra, pond: k.pond };
+        if (cum != null) { tot += cum * k.pond; pesoUsado += k.pond; }
+      });
+      return { kpis: kp, ponderado: pesoUsado > 0 ? tot : null, peso: pesoUsado };
+    }
+    function pickOver(over, key, nombre) {
+      if (!over) return {};
+      if (over[key]) return over[key];
+      for (const k of Object.keys(over)) if (k.indexOf('n:') === 0 && nombre && sameName(k.slice(2), nombre)) return over[k];
+      return {};
+    }
+    function pickManual(obj, key, nombre) {
+      if (!obj) return null;
+      if (obj[key]) return obj[key];
+      for (const k of Object.keys(obj)) if (k.indexOf('n:') === 0 && nombre && sameName(k.slice(2), nombre)) return obj[k];
+      return null;
+    }
+
+    /* Analistas presentes en los proyectos visibles. */
+    function analistas(projects) {
+      const m = new Map();
+      projects.forEach(p => { const a = analistaDe(p); if (a && a.id != null && !m.has(String(a.id))) m.set(String(a.id), { id: String(a.id), name: a.name || ('Analista ' + a.id) }); });
+      return Array.from(m.values()).sort((x, y) => x.name.localeCompare(y.name, 'es'));
+    }
+
+    /* Carga de un analista en un mes: cada día hábil se reparte en partes iguales entre los proyectos activos ese día.
+       planeada = según fechas planeadas; real = según fechas reales (solo hasta hoy). Devuelve fracciones del mes (1 = todo el mes). */
+    function carga(projects, aid, ym) {
+      const R = monthRange(ym);
+      const mine = deAnalista(projects, aid).map(p => ({ p, w: ventana(p) }));
+      const days = []; for (let d = R.first; d <= R.last; d = E.addDays(d, 1)) if (E.isBizDay(d)) days.push(d);
+      const plan = new Map(), real = new Map(); let totPlan = 0, totReal = 0, diasReal = 0;
+      days.forEach(d => {
+        const ap = mine.filter(x => x.w.ini && x.w.pFin && x.w.ini <= d && d <= x.w.pFin);
+        ap.forEach(x => plan.set(x.p.id, (plan.get(x.p.id) || 0) + 1 / ap.length));
+        if (ap.length) totPlan++;
+        if (d <= today) {
+          diasReal++;
+          const ar = mine.filter(x => x.w.rIni && x.w.rFin && x.w.rIni <= d && d <= x.w.rFin);
+          ar.forEach(x => real.set(x.p.id, (real.get(x.p.id) || 0) + 1 / ar.length));
+          if (ar.length) totReal++;
+        }
+      });
+      const n = days.length || 1;
+      const rows = [];
+      const ids = new Set([...plan.keys(), ...real.keys()]);
+      ids.forEach(id => { const o = mine.find(x => x.p.id === id); rows.push({ id, nombre: o ? o.p.name : id, planeado: (plan.get(id) || 0) / n, real: real.has(id) ? real.get(id) / n : (R.first > today ? null : 0) }); });
+      rows.sort((a, b) => (b.planeado + (b.real || 0)) - (a.planeado + (a.real || 0)));
+      return { ym, diasHabiles: days.length, diasReales: diasReal, planeado: totPlan / n, real: R.first > today ? null : totReal / n, disponible: Math.max(0, 1 - totPlan / n), rows };
+    }
+
+    /* Plan de trabajo: una fila por proyecto no cerrado ni desestimado (y los cerrados en el rango pedido). */
+    function plan(projects, opts) {
+      opts = opts || {};
+      return projects.filter(p => !E.isDesest(p)).map(p => {
+        const w = ventana(p), a = analistaDe(p);
+        let estado = 'backlog';
+        if (w.closed) estado = 'cerrado'; else if (w.received) estado = (w.rIni && w.rIni > today) ? 'proximo' : 'en_pruebas';
+        else if (w.ini && w.ini <= today) estado = 'backlog';
+        const atraso = (!w.closed && w.pFin && w.pFin < today) ? E.bizDaysBetween(E.addDays(w.pFin, 1), today, true) : 0;
+        const refEsp = w.closed ? (w.cierre || today) : today;
+        const esp = esperadoA(w, refEsp);
+        const eje = w.received || w.closed ? ejecutadoA(p, w, w.closed && w.cierre && w.cierre < today ? w.cierre : today) : null;
+        return {
+          id: p.id, nombre: p.name || '', analistaId: a ? String(a.id) : '', analista: a ? a.name : 'Sin analista', estado,
+          recibido: w.rec || '', inicio: w.ini || '', finPlan: w.pFin || '', inicioReal: w.rIni && w.rIni <= today ? w.rIni : '', cierre: w.cierre || '',
+          estDias: w.est, plazo: w.plan, ejecutado: eje, esperado: esp, atraso, hus: (p.historias || []).length
+        };
+      });
+    }
+
+    return { calcMes, ponderado, analistas, carga, plan, ventana, deAnalista };
+  }
+
+  return { KPIS, escala, cumplimiento, sameName, monthRange, addMonths, ymKey, mesLabel, mesCorto, make };
+});
