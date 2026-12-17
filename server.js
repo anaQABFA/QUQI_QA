@@ -289,6 +289,15 @@ function stampAusencia(ctx, op, cur, body) {
   if (!userId) throw { status: 400, msg: 'Elige el analista.' };
   return { userId, name, tipo, desde: b.desde, hasta: b.hasta, nota: String(b.nota || '').slice(0, 200), by: ctx.name, ts: (cur && cur.ts) || new Date().toISOString() };
 }
+const ERR_TIPOS = ['rfc_emergencia', 'bug'];
+function stampErrorQA(ctx, op, cur, body) {
+  const b = body || {};
+  if (!ymdOk(b.fecha)) throw { status: 400, msg: 'Indica la fecha del error o del RFC.' };
+  const analystId = Number(b.analystId); if (!analystId) throw { status: 400, msg: 'Elige el analista al que se atribuye.' };
+  return { fecha: b.fecha, analystId, analystName: String(b.analystName || '').slice(0, 120), tipo: ERR_TIPOS.includes(b.tipo) ? b.tipo : 'rfc_emergencia',
+    projectId: String(b.projectId || '').slice(0, 60), projectName: String(b.projectName || '').slice(0, 200), codigo: String(b.codigo || '').slice(0, 60),
+    nota: String(b.nota || '').slice(0, 400), atribuible: b.atribuible !== false, by: ctx.name, ts: (cur && cur.ts) || new Date().toISOString() };
+}
 function stampComment(ctx, op, cur, body) {
   const texto = String((body && body.texto) || '').trim().slice(0, 2000);
   if (!texto) throw { status: 400, msg: 'Escribe el comentario.' };
@@ -362,6 +371,7 @@ async function prepWrite(req, op, id) {
   if (col === 'archivos' || col === 'archivos_data') { body = checkFileDoc(col, body); if (col === 'archivos') body.by = ctx.name; }
   if (col === 'comentarios') body = stampComment(ctx, kind, cur, body);
   if (col === 'ausencias') body = stampAusencia(ctx, kind, cur, body);
+  if (col === 'errores_qa' && kind !== 'delete' && ctx.role === 'admin') body = stampErrorQA(ctx, kind, cur, body);
   let nxt = op === 'patch' ? store.deepMerge(cur || {}, body) : body;
   if (col === 'projects') {
     if (ctx.role === 'analista') {   /* el analista no cambia quién está asignado */

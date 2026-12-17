@@ -485,7 +485,7 @@
 <script src="/vendor/jszip.min.js"></script>
 <script src="/vendor/jspdf.umd.min.js"></script>
 <script src="/shim.js?v=20261112b"></script>
-<script src="/indic.js?v=20261216a"></script>
+<script src="/indic.js?v=20261217a"></script>
 <script>
 (function(){
 'use strict';
@@ -1745,7 +1745,7 @@ let pruForm = null, azFilt = {}, tpForm = null;
 let azNS = null, azInfo = null, azBugs = new Map(), azForm = null, azBusy = new Set(), azMsg = {};
 
 let dbNS = null, sampleNS = null, dbAvailable = false, sampleAvailable = false;
-const local = { projects:new Map(), analistas:new Map(), bitacora:new Map(), config:new Map(), seguimiento:new Map(), amb_hojas:new Map(), amb_hist:new Map(), comentarios:new Map(), archivos:new Map(), archivos_data:new Map(), indicadores:new Map(), ausencias:new Map() };
+const local = { projects:new Map(), analistas:new Map(), bitacora:new Map(), config:new Map(), seguimiento:new Map(), amb_hojas:new Map(), amb_hist:new Map(), comentarios:new Map(), archivos:new Map(), archivos_data:new Map(), indicadores:new Map(), ausencias:new Map(), errores_qa:new Map() };
 let pendingRender = false;
 function newSegForm(tipo, fecha){ return { tipo:tipo||'stopper', fecha:fecha||ymd(new Date()), hu:'', crit:'', bugId:'', texto:'', nuevoTexto:'', codigo:'', desc:'', peso:'', criterios:'', pendiente:true, prio:'', prioNombre:'', ambiente:'', hIni:'', hFin:'', issue:'', casosDis:'', casosOk:'', aspectos:CQ_ASPECTOS, planId:'', suiteId:'', planUrl:'', appAmb:'', bancaUrl:'', iterApp:'', iterBanca:'', bDef:'', bMej:'', bPro:'', bAmb:'', bUx:'', bFun:'', resultado:'' }; }
 let seg = newSegForm();
@@ -1802,6 +1802,8 @@ function ingest(col, list){
     indDocs = new Map(list.map(d => [d.id, JSON.parse(JSON.stringify(d))]));
   } else if(col==='ausencias'){
     ausDocs = list.map(d => JSON.parse(JSON.stringify(d)));
+  } else if(col==='errores_qa'){
+    errDocs = list.map(d => JSON.parse(JSON.stringify(d)));
   } else if(col==='archivos'){
     archivos = list.map(d => JSON.parse(JSON.stringify(d)));
   } else if(col==='azure_bugs'){
@@ -2526,7 +2528,7 @@ const INDCFG_DEF = { coord: 'Ana Maria Cortes', bonoProyecto: 0.05, pesoAuto: 0.
 function indCfg(){ const d = indDocs.get('config') || {}; return { coord: d.coord || INDCFG_DEF.coord, bonoProyecto: d.bonoProyecto!=null ? Number(d.bonoProyecto) : INDCFG_DEF.bonoProyecto, pesoAuto: d.pesoAuto!=null ? Number(d.pesoAuto) : INDCFG_DEF.pesoAuto }; }
 const AUS_TIPOS = [['vacaciones','Vacaciones'],['dia_familia','Día de familia'],['permiso','Permiso'],['incapacidad','Incapacidad'],['licencia','Licencia'],['otro','Otro']];
 const ausLabel = t => (AUS_TIPOS.find(x => x[0]===t) || [0,'Otro'])[1];
-let ausDocs = [], ausForm = null;
+let ausDocs = [], ausForm = null, errDocs = [], errForm = null;
 /* userId → días hábiles de ausencia */
 function ausMap(){
   const m = new Map();
@@ -2555,13 +2557,102 @@ function coordCtx(an, ym){
   if(ad){ bitMap.forEach((d, k) => { if(k.indexOf(ad.id + '_' + ym)!==0 || !d || !Array.isArray(d.apoyo)) return; d.apoyo.forEach(x => { if(x && x.pid && x.pid!=='__otro' && Number(x.h)>0) pids.add(x.pid); }); }); }
   return { cfg, coordIds, apoyoPids: Array.from(pids) };
 }
+/* ---------- Fase 1: errores atribuidos a QA, descripciones y cálculos en Azure y ANS ---------- */
+const ERR_TIPOS = [['rfc_emergencia','RFC de emergencia'],['bug','Bug posterior a la implementación']];
+const errLabel = t => (ERR_TIPOS.find(x => x[0]===t) || [0,'Error'])[1];
+function errMapFor(ym){
+  const m = {};
+  errDocs.forEach(e => { if(!e || !e.fecha || String(e.fecha).slice(0,7)!==ym || e.atribuible===false) return; const k = String(e.analystId); m[k] = (m[k]||0) + 1; });
+  return m;
+}
+function indMan(ym){ return Object.assign({}, indManual(ym), { errMap: errMapFor(ym) }); }
+/* Qué mide cada indicador (texto de la definición + cómo se calcula aquí). */
+function indDescPanel(){
+  const reglas = {
+    pruebas: 'Se cuentan los proyectos asignados al analista cuya ventana planeada toca el mes. Si un proyecto se congela (prioridad, bug o falla de ambiente), ese tiempo no se le exige. Resultado = probados ÷ planeados llevado a la escala 0–150%.',
+    calidad: 'Los errores se registran por proyecto y analista en «Azure y ANS» (solo cuentan los marcados como atribuibles a QA). El denominador son los RFC de implementación del mes que registra el administrador cada mes.',
+    planeacion: 'Cada proyecto en pruebas tiene un avance esperado (días hábiles transcurridos ÷ días estimados) y uno ejecutado (avance real de QA). Se suman todos y se dividen. Las ausencias del analista no cuentan.'
+  };
+  const rows = QIND.KPIS.map(k => `<div class="clkstat" style="grid-column:1/-1;"><strong>${escapeHtml(k.nombre)} <span class="small">· peso ${Math.round(k.pond*100)}%</span></strong><div class="small" style="margin-top:4px;">${escapeHtml(k.desc || '')}</div><div class="small" style="margin-top:4px;"><em>Fórmula:</em> ${escapeHtml(k.formula)}</div><div class="small" style="margin-top:4px;"><em>Cómo se calcula aquí:</em> ${escapeHtml(reglas[k.id] || '')}</div></div>`).join('');
+  return `<div class="panel"><div class="panel-head"><div><h2>Qué mide cada indicador</h2><p class="hint">Pesos 40% / 20% / 35% llevados a 100% para el ponderado. Cumplimiento = ejecución ÷ meta (95%): por debajo del mínimo es 0 y por encima del máximo se topa en 120%.</p></div></div><div class="clkstats" style="grid-template-columns:1fr;">${rows}</div></div>`;
+}
+function errPanel(M, ym){
+  const admin = isAdmin(), today = ymd(new Date());
+  if(!errForm) errForm = { analystId:'', tipo:'rfc_emergencia', projectId:'', codigo:'', fecha: today, nota:'', atribuible:true };
+  const f = errForm, people = ausPeople(M).filter(p => !coordCtx(M.analistas(projects), ym).coordIds.includes(p.id));
+  const lista = errDocs.filter(e => e.fecha && String(e.fecha).slice(0,7)===ym).sort((x,y) => String(y.fecha).localeCompare(String(x.fecha)));
+  const projOpts = projects.filter(p => !isDesest(p)).slice().sort((a,b) => String(a.name).localeCompare(String(b.name),'es'));
+  const rows = lista.map(e => `<tr><td data-label="Fecha">${fmtDay(e.fecha)}</td><td data-label="Analista">${escapeHtml(e.analystName || ((people.find(x => x.id===String(e.analystId))||{}).name) || '#' + e.analystId)}</td><td data-label="Proyecto">${escapeHtml(e.projectName || '—')}</td><td data-label="Tipo">${errLabel(e.tipo)}</td><td data-label="Código">${escapeHtml(e.codigo || '—')}</td>
+    <td data-label="¿Atribuible a QA?">${e.atribuible===false ? '<span class="badge badge-pendiente"><span class="dot"></span>No cuenta</span>' : '<span class="badge ans-incumple"><span class="dot"></span>Cuenta en contra</span>'}</td><td data-label="Nota">${escapeHtml(e.nota || '')}</td>
+    <td>${admin ? `<button class="btn btn-sm btn-ghost" data-act="err-del" data-id="${escapeHtml(e.id)}" type="button" aria-label="Borrar registro">🗑</button>` : ''}</td></tr>`).join('');
+  const form = admin ? `<div class="rowgrid g3" style="margin-top:12px;">
+      <div><label class="field-label" style="margin-top:0;">Analista al que se atribuye</label><select data-f="errAn"><option value="">Elige…</option>${people.map(p => `<option value="${escapeHtml(p.id)}" ${f.analystId===p.id?'selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select></div>
+      <div><label class="field-label" style="margin-top:0;">Proyecto afectado</label><select data-f="errProy"><option value="">(sin proyecto)</option>${projOpts.map(p => `<option value="${escapeHtml(p.id)}" ${f.projectId===p.id?'selected':''}>${escapeHtml(p.name)}</option>`).join('')}</select></div>
+      <div><label class="field-label" style="margin-top:0;">Tipo</label><select data-f="errTipo">${ERR_TIPOS.map(([v,l]) => `<option value="${v}" ${f.tipo===v?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div><label class="field-label" style="margin-top:0;">Fecha</label><input type="date" data-f="errFecha" value="${escapeHtml(f.fecha)}" /></div>
+      <div><label class="field-label" style="margin-top:0;">N.º de RFC o de bug</label><input type="text" maxlength="60" data-f="errCod" value="${escapeHtml(f.codigo)}" /></div>
+      <div><label class="field-label" style="margin-top:0;">Nota (opcional)</label><input type="text" maxlength="400" data-f="errNota" value="${escapeHtml(f.nota)}" /></div></div>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-top:10px;"><input type="checkbox" data-f="errAtr" ${f.atribuible?'checked':''} /> Atribuible al equipo de QA (estaba en el alcance y debió identificarse)</label>
+    <div class="flexrow" style="margin-top:10px;"><button class="btn btn-primary" data-act="err-add" type="button" ${indBusy?'disabled':''}>Registrar</button></div>` : '';
+  return `<div class="panel"><div class="panel-head"><div><h2>Bugs y RFC atribuidos a QA · ${QIND.mesLabel(ym)}</h2><p class="hint">Alimentan el indicador «Calidad en la puesta en producción». Cada registro marcado como atribuible suma un error al analista del mes (si registras aquí, ese conteo manda sobre el número manual de Indicadores).</p></div>${indMonthNav(ym, 'ind-mes')}</div>
+    ${rows ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Fecha</th><th>Analista</th><th>Proyecto</th><th>Tipo</th><th>Código</th><th>¿Atribuible a QA?</th><th>Nota</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">No hay errores registrados este mes.</div>'}${form}</div>`;
+}
+async function errAdd(){
+  if(!isAdmin() || indBusy || !errForm) return; const f = errForm;
+  if(!f.analystId){ toast('Elige el analista.'); return; }
+  if(!f.fecha){ toast('Indica la fecha.'); return; }
+  const M = indEngine(), pe = ausPeople(M).find(x => x.id===f.analystId), pr = projects.find(p => p.id===f.projectId);
+  indBusy = true;
+  try{
+    await stAdd('errores_qa', { fecha: f.fecha, analystId: Number(f.analystId), analystName: pe ? pe.name : '', tipo: f.tipo, projectId: f.projectId || '', projectName: pr ? pr.name : '', codigo: f.codigo, nota: f.nota, atribuible: !!f.atribuible });
+    errForm = null; toast('Registro guardado');
+  }catch(e){ toast('No se pudo guardar: ' + (e && e.message || e)); }
+  indBusy = false; render();
+}
+async function errDel(id){
+  if(!isAdmin() || indBusy) return; indBusy = true;
+  try{ await stDel('errores_qa', id); toast('Registro borrado'); }catch(e){ toast('No se pudo borrar: ' + (e && e.message || e)); }
+  indBusy = false; render();
+}
+function errInput(f, el){
+  if(!errForm) return;
+  if(f==='errAn') errForm.analystId = el.value; else if(f==='errProy') errForm.projectId = el.value; else if(f==='errTipo') errForm.tipo = el.value;
+  else if(f==='errFecha') errForm.fecha = el.value; else if(f==='errCod') errForm.codigo = el.value; else if(f==='errNota') errForm.nota = el.value;
+  else if(f==='errAtr') errForm.atribuible = !!el.checked;
+}
+/* Panel «Indicadores» dentro de Azure y ANS: por proyecto, fórmula con los números del mes y registro de errores. */
+function viewAzIndic(){
+  const M = indEngine(), ym = indYm || indNowYm(), anAll = M.analistas(projects), cc = coordCtx(anAll, ym);
+  const au = M.calcMes(projects, null, ym), man = indMan(ym);
+  const ids = Array.from(new Set(au.planeadosIds.concat(au.probadosIds)));
+  const det = new Map((au.detalle || []).map(d => [d.id, d]));
+  const plan = new Map(M.plan(projects).map(r => [r.id, r]));
+  const filas = ids.map(id => { const p = projects.find(x => x.id===id); if(!p) return null; const d = det.get(id), r = plan.get(id) || {}, qi = qaInfo(p), c = qi && qi.c.valid ? qi.c : null;
+    return { p, d, r, c, planeado: au.planeadosIds.includes(id), probado: au.probadosIds.includes(id) }; }).filter(Boolean).sort((a,b) => String(a.r.analista||'').localeCompare(String(b.r.analista||''),'es') || a.p.name.localeCompare(b.p.name,'es'));
+  const tbl = filas.map(x => `<tr><td data-label="Proyecto"><button type="button" class="namebtn" data-act="open-project" data-id="${escapeHtml(x.p.id)}">${escapeHtml(x.p.name)}</button></td><td data-label="Analista">${escapeHtml(x.r.analista || '—')}</td>
+    <td data-label="Planeado en el mes">${x.planeado ? 'Sí' : 'No'}</td><td data-label="Probado en el mes">${x.probado ? 'Sí' : 'No'}</td>
+    <td class="num" data-label="Casos exitosos">${x.c ? fmtPct(x.c.cert) + ' <span class="small">(' + x.c.ok + ' de ' + x.c.base + ')</span>' : '—'}</td>
+    <td class="num" data-label="Ejecutado">${x.d ? pc1(x.d.ejecutado) : '—'}</td><td class="num" data-label="Esperado">${x.d ? pc1(x.d.esperado) : '—'}</td>
+    <td class="num" data-label="Ejecutado ÷ esperado">${x.d ? cumBadge(x.d.ejecutado/x.d.esperado >= 0.95 ? 1 : 0, pc1(x.d.ejecutado/x.d.esperado)) : '—'}</td></tr>`).join('');
+  const eq = M.ponderado(M.calcMes(projects, { excl: cc.coordIds }, ym), man, 'equipo', 'Equipo', { exclIds: cc.coordIds });
+  const kq = eq.kpis, aq = M.calcMes(projects, { excl: cc.coordIds }, ym);
+  const calc = `<div class="clkstats">
+      <div class="clkstat"><strong>${aq.probados} ÷ ${aq.planeados}</strong><span class="small">1. Pruebas: proyectos probados ÷ planeados${aq.ratio!=null ? ' = ' + pc1(aq.ratio) + ' → escala ' + pc1(aq.pruebas) : ''}</span></div>
+      <div class="clkstat"><strong>${kq.calidad.extra ? kq.calidad.extra.err + ' ÷ ' + kq.calidad.extra.prob : '—'}</strong><span class="small">2. Calidad: errores atribuibles ÷ RFC de implementación → ${kq.calidad.ejec==null ? 'sin datos (se asume 100%)' : pc1(kq.calidad.ejec)}</span></div>
+      <div class="clkstat"><strong>${aq.planeacion==null ? '—' : pc1(aq.planeacion)}</strong><span class="small">3. Planeación: % ejecutado ÷ % esperado de ${aq.planeacionN} proyecto${aq.planeacionN===1?'':'s'} en pruebas</span></div>
+      <div class="clkstat"><strong>${pondBadge(eq.ponderado)}</strong><span class="small">Ponderado del equipo (40/20/35 llevado a 100%)</span></div></div>`;
+  return `<div class="panel"><div class="panel-head"><div><h2>Indicadores de QA · ${QIND.mesLabel(ym)}</h2><p class="hint">Cálculo del mes con los proyectos de QUQI. Cada fila es un proyecto que el equipo tenía planeado o probó en el mes.</p></div>${indMonthNav(ym, 'ind-mes')}</div>
+    ${calc}
+    ${filas.length ? `<div class="tablewrap" style="margin-top:12px;"><table class="stack"><thead><tr><th>Proyecto</th><th>Analista</th><th>Planeado</th><th>Probado</th><th class="num">Casos exitosos</th><th class="num">Ejecutado</th><th class="num">Esperado</th><th class="num">Ejecutado ÷ esperado</th></tr></thead><tbody>${tbl}</tbody></table></div>` : '<div class="empty" style="margin-top:12px;">No hay proyectos planeados ni probados este mes.</div>'}
+    <p class="small" style="margin-top:10px;">Detalle por analista y año completo en la pestaña «Indicadores».</p></div>${indDescPanel()}${errPanel(M, ym)}`;
+}
 function viewKpis(){
   const M = indEngine(), anAll = indPeople(M);
   const cc0 = coordCtx(anAll, indYm), cfg = cc0.cfg;
   const an = anAll.filter(a => cc0.coordIds.indexOf(a.id)<0);
   const who = indWho==='equipo' || indWho==='coord' || an.some(a => a.id===indWho) ? indWho : 'equipo';
   const rowsFor = ym => {
-    const m = indManual(ym), cc = coordCtx(anAll, ym);
+    const m = indMan(ym), cc = coordCtx(anAll, ym);
     const auEq = M.calcMes(projects, { excl: cc.coordIds }, ym);
     const eq = M.ponderado(auEq, m, 'equipo', 'Equipo', { exclIds: cc.coordIds });
     const per = an.map(a => { const au = M.calcMes(projects, a.id, ym); return { a, au, pd: M.ponderado(au, m, a.id, a.name) }; });
@@ -2570,13 +2661,12 @@ function viewKpis(){
   };
   const cur = rowsFor(indYm);
   const th = '<th style="width:130px;">Analista</th>' + QIND.KPIS.map(k => `<th class="num" title="${escapeHtml(k.nombre + ': ' + k.formula)}" style="white-space:normal;">${escapeHtml(k.corto)}<br><span class="small">${Math.round(k.pond*100)}%</span></th>`).join('') + '<th class="num">Ponderado</th>';
-  const cell = (pd, id) => { const k = pd.kpis[id]; if(!k) return '<td class="num"><span class="small">no aplica</span></td>'; return `<td class="num" data-label="${escapeHtml(QIND.KPIS.find(x=>x.id===id).nombre)}">${cumBadge(k.cum, pc1(k.cum))}<br>${k.ejec==null ? '<span class="small">sin datos</span>' : `<span class="small">ejecución ${id==='negocio' ? pc1(k.ejec/k.ppto) : pc1(k.ejec)}</span>`}</td>`; };
+  const cell = (pd, id) => { const k = pd.kpis[id]; if(!k) return '<td class="num"><span class="small">no aplica</span></td>'; return `<td class="num" data-label="${escapeHtml(QIND.KPIS.find(x=>x.id===id).nombre)}">${cumBadge(k.cum, pc1(k.cum))}<br>${k.ejec==null ? '<span class="small">sin datos</span>' : `<span class="small">ejecución ${pc1(k.ejec)}</span>`}</td>`; };
   const line = (name, pd, key, strong) => `<tr${strong?' class="totrow"':''}><td data-label="Analista">${key ? `<button type="button" class="namebtn" data-act="ind-who" data-id="${escapeHtml(key)}">${escapeHtml(name)}</button>` : '<strong>' + escapeHtml(name) + '</strong>'}</td>${QIND.KPIS.map(k => cell(pd, k.id)).join('')}<td class="num" data-label="Ponderado">${pondBadge(pd.ponderado)}</td></tr>`;
   const co = cur.co;
   const coRow = `<tr><td data-label="Analista"><button type="button" class="namebtn" data-act="ind-who" data-id="coord">${escapeHtml(cfg.coord)}</button><div class="small">coordinadora · según su equipo</div></td>${['pruebas','calidad','planeacion'].map(id => cell(co.base, id)).join('')}
-    <td class="num" data-label="Presupuesto de junta"><span class="small">no aplica</span></td>
     <td class="num" data-label="Ponderado">${pondBadge(co.total)}<br><span class="small">base ${pc1(co.base.ponderado)} · pruebas +${pc1(co.bonoPruebas)} · autom. +${pc1(co.bonoAuto)}</span></td></tr>`;
-  const resumen = `<div class="panel"><div class="panel-head"><div><h2>Indicadores del mes</h2><p class="hint">Cumplimiento = ejecución ÷ presupuesto (95%): por debajo del mínimo es 0 y por encima del máximo se topa (120%). Sin tener en cuenta congelamientos, stoppers ni bloqueos por bugs. Las vacaciones, permisos e incapacidades no cuentan en contra.</p></div>${indMonthNav(indYm, 'ind-mes')}</div>
+  const resumen = `<div class="panel"><div class="panel-head"><div><h2>Indicadores del mes</h2><p class="hint">Cumplimiento = ejecución ÷ meta (95%): por debajo del mínimo es 0 y por encima del máximo se topa (120%). Sin tener en cuenta congelamientos, stoppers ni bloqueos por bugs. Las vacaciones, permisos e incapacidades no cuentan en contra.</p></div>${indMonthNav(indYm, 'ind-mes')}</div>
     ${an.length || cc0.coordIds.length ? `<div class="tablewrap"><table class="stack"><thead><tr>${th}</tr></thead><tbody>${cur.per.map(x => line(x.a.name + (x.au.ausDias ? ' · ' + x.au.ausDias + ' d ausente' : ''), x.pd, x.a.id)).join('')}${line('Equipo de analistas' + (isAdmin() || ROLE()==='pmo' ? '' : ' (según tus proyectos)'), cur.eq, null, true)}${coRow}</tbody></table></div>` : '<div class="empty">Aún no hay proyectos con analista asignado para calcular indicadores.</div>'}</div>`;
   /* año */
   const y = indYm.slice(0,4), meses = []; for(let m=1;m<=12;m++) meses.push(QIND.ymKey(+y, m));
@@ -2584,13 +2674,13 @@ function viewKpis(){
   const futuro = ym => ym > indNowYm();
   let anualBody;
   if(who==='coord'){
-    const ano = meses.map(ym => { const m = indManual(ym), cc = coordCtx(anAll, ym), c = M.coord(projects, ym, m, cc.cfg, cc), vacio = !c.au.planeados && !c.au.probados && !Object.keys(m).length; return { ym, c, vacio }; });
+    const ano = meses.map(ym => { const m = indMan(ym), cc = coordCtx(anAll, ym), c = M.coord(projects, ym, m, cc.cfg, cc), vacio = !c.au.planeados && !c.au.probados && !Object.keys(indManual(ym)).length; return { ym, c, vacio }; });
     const f = (lab, fn) => `<tr><td data-label="Indicador"><strong>${lab}</strong></td>${ano.map(x => `<td class="num" data-label="${QIND.mesCorto(x.ym)}">${futuro(x.ym) || x.vacio ? '<span class="small">—</span>' : fn(x.c)}</td>`).join('')}</tr>`;
     anualBody = [['pruebas','Pruebas realizadas'],['calidad','Calidad en producción'],['planeacion','Ejecución de la planeación']].map(([id,l]) => f(l, c => c.base.kpis[id].cum==null ? '—' : pc1(c.base.kpis[id].cum))).join('')
       + f('Aporte por pruebas propias o de apoyo', c => '+' + pc1(c.bonoPruebas)) + f('Aporte de automatizaciones', c => '+' + pc1(c.bonoAuto))
       + `<tr class="totrow"><td data-label="Indicador"><strong>Ponderado total</strong></td>${ano.map(x => `<td class="num" data-label="${QIND.mesCorto(x.ym)}">${futuro(x.ym) || x.vacio ? '—' : pc1(x.c.total)}</td>`).join('')}</tr>`;
   } else {
-    const ano = meses.map(ym => { const m = indManual(ym), cc = coordCtx(anAll, ym), au = M.calcMes(projects, who==='equipo' ? { excl: cc.coordIds } : who, ym); const pd = M.ponderado(au, m, who, nombre, { exclIds: cc.coordIds }); const vacio = !au.planeados && !au.probados && !Object.keys(m).length; return { ym, au, pd, vacio }; });
+    const ano = meses.map(ym => { const m = indMan(ym), cc = coordCtx(anAll, ym), au = M.calcMes(projects, who==='equipo' ? { excl: cc.coordIds } : who, ym); const pd = M.ponderado(au, m, who, nombre, { exclIds: cc.coordIds }); const vacio = !au.planeados && !au.probados && !Object.keys(indManual(ym)).length; return { ym, au, pd, vacio }; });
     anualBody = QIND.KPIS.map(k => `<tr><td data-label="Indicador"><strong>${escapeHtml(k.nombre)}</strong><br><span class="small">${Math.round(k.pond*100)}%</span></td>${ano.map(x => { const kk = x.pd.kpis[k.id]; return `<td class="num" data-label="${QIND.mesCorto(x.ym)}">${futuro(x.ym) || x.vacio || kk.cum==null ? '<span class="small">—</span>' : pc1(kk.cum)}</td>`; }).join('')}</tr>`).join('')
       + `<tr class="totrow"><td data-label="Indicador"><strong>Ponderado</strong></td>${ano.map(x => `<td class="num" data-label="${QIND.mesCorto(x.ym)}">${futuro(x.ym) || x.vacio ? '—' : pc1(x.pd.ponderado)}</td>`).join('')}</tr>`;
   }
@@ -2615,23 +2705,20 @@ function viewKpis(){
     </div>
     ${det.length ? `<div class="tablewrap" style="margin-top:12px;"><table class="stack"><thead><tr><th>Proyecto</th><th class="num">Ejecutado</th><th class="num">Esperado</th><th class="num">Ejecutado ÷ esperado</th></tr></thead><tbody>${det.map(d => `<tr><td data-label="Proyecto">${escapeHtml(d.nombre)}</td><td class="num" data-label="Ejecutado">${pc1(d.ejecutado)}</td><td class="num" data-label="Esperado">${pc1(d.esperado)}</td><td class="num" data-label="Ejecutado ÷ esperado">${pc1(d.ejecutado/d.esperado)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small" style="margin-top:10px;">No hay proyectos en pruebas con avance esperado en este mes.</div>'}
     <p class="small" style="margin-top:10px;">Meses pasados: el avance ejecutado se reconstruye con las fechas en que se recibió cada criterio; el mes actual usa el % de QA certificado (o la entrega si aún no hay conteo de pruebas). El avance esperado descuenta los días de ausencia.</p></div>`;
-  return resumen + anual + detalle + (isAdmin() ? indManualPanel(anAll, M) : '');
+  return resumen + indDescPanel() + anual + detalle + (isAdmin() ? indManualPanel(anAll, M) : '');
 }
 function indManualPanel(an, M){
   const man = indManual(indYm), cfg = indCfg();
-  const f = indForm && indForm.ym===indYm ? indForm : (indForm = { ym: indYm, cal:{}, negPpto: man.negocio && man.negocio.ppto!=null ? String(man.negocio.ppto) : '', negEjec: man.negocio && man.negocio.ejec!=null ? String(man.negocio.ejec) : '',
-    autoPpto: man.auto && man.auto.ppto!=null ? String(man.auto.ppto) : '', autoEjec: man.auto && man.auto.ejec!=null ? String(man.auto.ejec) : '',
+  const f = indForm && indForm.ym===indYm ? indForm : (indForm = { ym: indYm, cal:{}, autoPpto: man.auto && man.auto.ppto!=null ? String(man.auto.ppto) : '', autoEjec: man.auto && man.auto.ejec!=null ? String(man.auto.ejec) : '',
     cCoord: cfg.coord, cBono: String(Math.round(cfg.bonoProyecto*1000)/10), cAuto: String(Math.round(cfg.pesoAuto*1000)/10) }, indForm);
   const calOf = a => { const c = (man.calidad && man.calidad[a.id]) || {}; return f.cal[a.id] || (f.cal[a.id] = { err: c.err!=null ? String(c.err) : '', prob: c.prob!=null ? String(c.prob) : '' }); };
   const cids = coordCtx(an, indYm).coordIds; an = an.filter(a => cids.indexOf(a.id)<0);
   const rows = an.map(a => { const v = calOf(a); return `<tr><td data-label="Analista">${escapeHtml(a.name)}</td>
-    <td data-label="Errores atribuibles a QA"><input type="number" min="0" step="1" data-f="indErr" data-id="${escapeHtml(a.id)}" value="${escapeHtml(v.err)}" style="max-width:110px;" /></td>
-    <td data-label="Temas probados con emergencia"><input type="number" min="0" step="1" data-f="indProb" data-id="${escapeHtml(a.id)}" value="${escapeHtml(v.prob)}" style="max-width:110px;" /></td></tr>`; }).join('');
+    <td data-label="Errores atribuibles a QA (manual)"><input type="number" min="0" step="1" data-f="indErr" data-id="${escapeHtml(a.id)}" value="${escapeHtml(v.err)}" style="max-width:110px;" /></td>
+    <td data-label="RFC de implementación del mes"><input type="number" min="0" step="1" data-f="indProb" data-id="${escapeHtml(a.id)}" value="${escapeHtml(v.prob)}" style="max-width:110px;" /></td></tr>`; }).join('');
   const hist = indHistLoaded() ? '' : `<button class="btn btn-sm" data-act="ind-hist" type="button" ${indBusy?'disabled':''}>Cargar histórico 2025–2026 del Excel</button>`;
-  return `<div class="panel"><div class="panel-head"><div><h2>Datos manuales de ${QIND.mesLabel(indYm)}</h2><p class="hint">Lo que QUQI no puede calcular: la calidad en producción (viene del análisis de control de cambios), el presupuesto de junta y las automatizaciones de la coordinadora. Si dejas vacío se asume 100% (calidad y presupuesto) o no suma (automatizaciones).</p></div>${hist}</div>
-    ${an.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Analista</th><th>Errores atribuibles a QA</th><th>Temas probados con RFC de emergencia</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
-    <div class="rowgrid g3" style="margin-top:12px;"><div><label class="field-label" style="margin-top:0;">Presupuesto de junta (presupuesto)</label><input type="number" min="0" step="1" data-f="indNegPpto" value="${escapeHtml(f.negPpto)}" /></div>
-      <div><label class="field-label" style="margin-top:0;">Presupuesto de junta (ejecución)</label><input type="number" min="0" step="1" data-f="indNegEjec" value="${escapeHtml(f.negEjec)}" /></div></div>
+  return `<div class="panel"><div class="panel-head"><div><h2>Datos manuales de ${QIND.mesLabel(indYm)}</h2><p class="hint">Lo que QUQI no puede calcular: los RFC de implementación del mes (denominador de la calidad en producción) y las automatizaciones de la coordinadora. Los errores atribuibles a QA se registran por proyecto en «Azure y ANS». Si dejas vacío se asume 100% en calidad o no suma (automatizaciones).</p></div>${hist}</div>
+    ${an.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Analista</th><th>Errores atribuibles a QA (manual, si no los registras en Azure y ANS)</th><th>RFC de implementación del mes</th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}
     <div class="rowgrid g3" style="margin-top:12px;"><div><label class="field-label" style="margin-top:0;">Automatizaciones de ${escapeHtml(cfg.coord)} (planeado)</label><input type="number" min="0" step="any" data-f="indAutoPpto" value="${escapeHtml(f.autoPpto)}" /></div>
       <div><label class="field-label" style="margin-top:0;">Automatizaciones (ejecutado)</label><input type="number" min="0" step="any" data-f="indAutoEjec" value="${escapeHtml(f.autoEjec)}" /></div></div>
     <div class="flexrow" style="margin-top:12px;"><button class="btn btn-primary" data-act="ind-save" type="button" ${indBusy?'disabled':''}>${indBusy ? 'Guardando…' : 'Guardar datos del mes'}</button></div>
@@ -2651,7 +2738,7 @@ async function indSave(){
     const cur = indManual(indForm.ym), data = JSON.parse(JSON.stringify(cur));
     data.calidad = Object.assign({}, cur.calidad || {}, cal);
     Object.keys(data.calidad).forEach(id => { const v = indForm.cal[id]; if(v && v.err==='' && v.prob==='') delete data.calidad[id]; });
-    if(indForm.negPpto!=='' && indForm.negEjec!=='') data.negocio = { ppto: Number(indForm.negPpto), ejec: Number(indForm.negEjec) }; else delete data.negocio;
+    delete data.negocio;
     if(indForm.autoPpto!=='' && indForm.autoEjec!=='') data.auto = { ppto: Number(indForm.autoPpto), ejec: Number(indForm.autoEjec) }; else delete data.auto;
     data.ym = indForm.ym;
     await stSet('indicadores', indForm.ym, data); indDocs.set(indForm.ym, data); toast('Datos del mes guardados');
@@ -2787,6 +2874,8 @@ function indClick(act, el){
     case 'ind-hist': indImportHist(); return true;
     case 'ind-save-cfg': indSaveCfg(); return true;
     case 'aus-add': ausAdd(); return true;
+    case 'err-add': errAdd(); return true;
+    case 'err-del': errDel(el.dataset.id); return true;
     case 'aus-del': ausDel(el.dataset.id); return true;
   }
   return false;
@@ -2795,8 +2884,6 @@ function indInput(f, el){
   if(!isAdmin() || !indForm) return;
   const id = el.dataset.id;
   if(f==='indErr' || f==='indProb'){ const v = indForm.cal[id] || (indForm.cal[id] = {err:'', prob:''}); v[f==='indErr' ? 'err' : 'prob'] = el.value; }
-  else if(f==='indNegPpto') indForm.negPpto = el.value;
-  else if(f==='indNegEjec') indForm.negEjec = el.value;
   else if(f==='indAutoPpto') indForm.autoPpto = el.value;
   else if(f==='indAutoEjec') indForm.autoEjec = el.value;
   else if(f==='indCCoord') indForm.cCoord = el.value;
@@ -3656,6 +3743,7 @@ function viewAzure(){
       <td data-label="Proyecto">${escapeHtml(p.name)}</td><td data-label="Certificado">${fmtDate(p.certifiedAt)}</td><td class="num" data-label="Bugs">${(p.bugs||[]).length}</td>
       <td data-label="ANS">${ansPctBadge(p.ansPct, mergeAns(p.ansConfig).objetivoPct)}</td><td data-label="Índice">${indexBadge(p.overallIndex)}</td></tr>`).join('');
   return `
+  ${viewAzIndic()}
   <div class="panel">
     <div class="panel-head"><div><h2>Conexión con Azure DevOps</h2><p class="hint">Estado de la integración</p></div>
       <span class="badge ans-sin_fecha"><span class="dot"></span>${azNS ? 'Conexión en vivo: activa en cada proyecto' : 'Conexión en vivo: no disponible'}</span></div>
@@ -6444,7 +6532,7 @@ function onClick(e){
   if(act==='tab' && el.dataset.tab==='indicadores' && isAdmin() && !roster) loadRoster().then(() => { if(currentView==='indicadores') render(); });
   if(act==='tab' && el.dataset.tab==='nuevo') loadRoster().then(() => { if(currentView==='nuevo') render(); });
   if(roleClick(act, el)) return;
-  if((act.indexOf('ind-')===0 || act.indexOf('aus-')===0) && indClick(act, el)) return;
+  if((act.indexOf('ind-')===0 || act.indexOf('aus-')===0 || act.indexOf('err-')===0) && indClick(act, el)) return;
   if(bitClick(act, el)) return;
   if(act.indexOf('amb-')===0){ ambClick(act, el); return; }
   if(act.indexOf('cargue-')===0){ carClick(act, el); return; }
@@ -6618,8 +6706,9 @@ function onInput(e){
   if(!roleAllowsField(f)) return;
   if(roleInput(f, el)) return;
   if(bitInput(f, el)) return;
-  if(f.indexOf('ind')===0 && /^ind(Err|Prob|NegPpto|NegEjec|AutoPpto|AutoEjec|CCoord|CBono|CAuto)$/.test(f)){ indInput(f, el); return; }
+  if(f.indexOf('ind')===0 && /^ind(Err|Prob|AutoPpto|AutoEjec|CCoord|CBono|CAuto)$/.test(f)){ indInput(f, el); return; }
   if(/^aus(User|Tipo|Desde|Hasta|Nota)$/.test(f)){ ausInput(f, el); return; }
+  if(/^err(An|Proy|Tipo|Fecha|Cod|Nota|Atr)$/.test(f)){ errInput(f, el); return; }
   if(f==='desMotivo'){ if(desForm) desForm.motivo = el.value; return; }
   if(f==='projQ'){ projQ = el.value; projQIdx = 0; render(); return; }
   if(f.indexOf('amb')===0){ ambInput(f, el); return; }
@@ -6678,6 +6767,7 @@ function onChange(e){
   if(f.indexOf('amb')===0){ ambChange(f, el); return; }
   if(f.indexOf('car')===0){ carChange(f, el); return; }
   if(/^aus(User|Tipo|Desde|Hasta|Nota)$/.test(f)){ ausInput(f, el); return; }
+  if(/^err(An|Proy|Tipo|Fecha|Cod|Nota|Atr)$/.test(f)){ errInput(f, el); return; }
   if(el.tagName!=='SELECT' && el.type!=='checkbox') return;
   switch(f){
     case 'azfEst': case 'azfPri': { const ap = currentProject(); if(ap){ const cur = Object.assign({g:'todos', est:'', pri:''}, azFilt[ap.id]); if(f==='azfEst') cur.est = el.value; else cur.pri = el.value; azFilt[ap.id] = cur; render(); } break; }
@@ -6773,7 +6863,7 @@ async function boot(){
     sub('amb_hist', dbNS.collection('amb_hist').orderBy('fecha','desc').limit(1000));
     sub('comentarios', dbNS.collection('comentarios').orderBy('ts','asc').limit(3000));
     sub('archivos', dbNS.collection('archivos').limit(1000));
-    if(ROLE()!=='po' && ROLE()!=='ambientes' && ROLE()!=='ambientes_dev'){ sub('indicadores', dbNS.collection('indicadores').limit(60)); sub('ausencias', dbNS.collection('ausencias').limit(500)); }
+    if(ROLE()!=='po' && ROLE()!=='ambientes' && ROLE()!=='ambientes_dev'){ sub('indicadores', dbNS.collection('indicadores').limit(60)); sub('ausencias', dbNS.collection('ausencias').limit(500)); sub('errores_qa', dbNS.collection('errores_qa').limit(1000)); }
     if(azNS || ROLE()==='po') sub('azure_bugs', dbNS.collection('azure_bugs').limit(400));
   }
 }

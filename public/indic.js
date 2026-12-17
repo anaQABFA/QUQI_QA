@@ -9,10 +9,9 @@
 
   /* KPIs del Excel: ponderación, mínimo y máximo (cumplimiento = ejecución / presupuesto, con piso y techo). */
   const KPIS = [
-    { id: 'pruebas',    corto: 'Pruebas realizadas', nombre: 'Cumplimiento en la realización de pruebas', formula: 'Proyectos probados ÷ proyectos planeados (con la escala 0–150%)', pond: 0.40, min: 0.95, max: 1.2, ppto: 0.95, auto: true },
-    { id: 'calidad',    corto: 'Calidad en producción', nombre: 'Calidad en la puesta en producción',        formula: '1 − (errores atribuibles a QA ÷ temas probados con RFC de emergencia)', pond: 0.20, min: 0.95, max: 1.2, ppto: 0.95, manual: true },
-    { id: 'planeacion', corto: 'Ejecución de la planeación', nombre: 'Cumplimiento en la ejecución de la planeación', formula: '% de avance ejecutado ÷ % de avance esperado de los proyectos', pond: 0.35, min: 0.95, max: 1.2, ppto: 0.95, auto: true },
-    { id: 'negocio',    corto: 'Presupuesto de junta', nombre: 'Cumplimiento de presupuesto de junta',      formula: 'Ejecución ÷ presupuesto', pond: 0.05, min: 0.8, max: 1.0, ppto: null, manual: true }
+    { id: 'pruebas',    corto: 'Pruebas realizadas', nombre: 'Cumplimiento en la realización de pruebas', formula: 'Requerimientos (proyectos) probados ÷ requerimientos planeados en el mes, con la escala 0–150%', pond: 0.40, min: 0.95, max: 1.2, ppto: 0.95, auto: true, desc: 'Cumplimiento en la realización de las pruebas de proyectos, mejoras y bugs del equipo de QA de la PMO. Compara los proyectos que se le asignan a cada analista en el mes con los que realmente probó. Si un proyecto se congela, queda fuera de lo exigido ese tiempo.' },
+    { id: 'calidad',    corto: 'Calidad en producción', nombre: 'Calidad en la puesta en producción',        formula: '1 − (errores atribuibles a QA ÷ RFC de implementación del mes)', pond: 0.20, min: 0.95, max: 1.2, ppto: 0.95, manual: true, desc: 'Calidad en la puesta en producción: ajustes posteriores a la implementación. La penalidad se da con errores que estaban en el alcance, no se contemplaron en las pruebas y son atribuibles al equipo de QA (debieron identificarse). Se registran por proyecto y analista.' },
+    { id: 'planeacion', corto: 'Ejecución de la planeación', nombre: 'Cumplimiento en la ejecución de la planeación', formula: '% de planeación ejecutado ÷ % de planeación esperado', pond: 0.35, min: 0.95, max: 1.2, ppto: 0.95, auto: true, desc: 'Cumplimiento en la ejecución de la planeación de los proyectos en los que participó el equipo de QA: el avance que se ejecutó frente al que se esperaba según las fechas estimadas, sin contar días de congelamiento, bloqueos por bugs, fallas de ambiente ni ausencias del analista.' }
   ];
 
   /* Escala del Excel (Consolidado 2026): ratio → ponderación final. */
@@ -138,7 +137,7 @@
       });
       const planeacion = !ausente && n && sumX > 0 ? sumE / sumX : null;
       return {
-        ym, planeados: planeados.length, probados: probados.length, probadosIds: probados.map(x => x.p.id), ratio,
+        ym, planeados: planeados.length, planeadosIds: planeados.map(x => x.p.id), probados: probados.length, probadosIds: probados.map(x => x.p.id), ratio,
         finalizarMes: finPlan.length, finalizadosMes: finOk.length,
         pruebas: ratio == null ? null : escala(ratio),
         planeacion, planeacionN: n, detalle: det,
@@ -163,19 +162,18 @@
           else if (auto && auto.planeacion != null) { ejec = auto.planeacion; fuente = 'QUQI'; }
         } else if (k.id === 'calidad') {
           let c = pickManual(man.calidad, key, nombre) || {};
-          if (key === 'equipo' && !c.prob && man.calidad) {   /* el equipo suma los registros de sus analistas (sin la coordinadora) */
+          const EM = man.errMap || {};   /* errores atribuibles a QA registrados por proyecto (si hay registro del analista, manda sobre el número manual) */
+          if (key !== 'equipo' && EM[key] != null) c = { err: EM[key], prob: c.prob };
+          if (key === 'equipo') {   /* el equipo suma los registros de sus analistas (sin la coordinadora) */
             const ex = (opts.exclIds || []).map(String); let e = 0, pr = 0;
-            Object.keys(man.calidad).forEach(id => { if (id !== 'equipo' && id.indexOf('n:') !== 0 && !ex.includes(id)) { e += Number(man.calidad[id].err) || 0; pr += Number(man.calidad[id].prob) || 0; } });
-            if (pr > 0) c = { err: e, prob: pr };
+            const ids = new Set(Object.keys(man.calidad || {}).filter(id => id !== 'equipo' && id.indexOf('n:') !== 0));
+            Object.keys(EM).forEach(id => ids.add(id));
+            ids.forEach(id => { if (ex.includes(id)) return; const cc = (man.calidad || {})[id] || {}; e += EM[id] != null ? EM[id] : (Number(cc.err) || 0); pr += Number(cc.prob) || 0; });
+            if (pr > 0 && !c.prob) c = { err: e, prob: pr };
           }
           if (over.calidad != null) { ejec = over.calidad; fuente = 'manual'; }
           else if (c.prob != null && Number(c.prob) > 0) { ejec = 1 - (Number(c.err) || 0) / Number(c.prob); fuente = 'manual'; extra = c; }
           else { ejec = null; fuente = 'sin registro (se asume 100%)'; }
-        } else if (k.id === 'negocio') {
-          const nn = man.negocio || {};
-          const ov = over.neg_ppto != null ? { ppto: over.neg_ppto, ejec: over.neg_ejec } : nn;
-          if (ov.ppto != null && ov.ejec != null && Number(ov.ppto) > 0) { ppto = Number(ov.ppto); ejec = Number(ov.ejec); fuente = 'manual'; }
-          else fuente = 'sin registro (se asume 100%)';
         }
         const manualSin = k.manual && ejec == null;
         const cum = ejec == null ? (manualSin ? 1 : null) : cumplimiento(ejec, ppto, k.min, k.max);
