@@ -173,7 +173,26 @@
   .ggroup{ margin-top:10px; } .gname{ font-weight:700; font-size:13px; margin-bottom:4px; }
   .grow{ display:flex; align-items:center; min-height:24px; } .glabel{ width:210px; flex:0 0 210px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:8px; }
   .gtrack{ position:relative; flex:1; min-width:420px; height:20px; background:var(--surface-alt); border-radius:6px; }
-  .gbar{ position:absolute; border-radius:4px; } .gbar.plan{ top:2px; height:7px; background:var(--accent-soft); border:1px solid var(--accent); box-sizing:border-box; } .gbar.real{ top:11px; height:7px; background:var(--accent); } .cdot{ display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:middle; background:#9aa0a6; } .cdot.c-verde,.cdot.c-cerrado{ background:#2f9e44; } .cdot.c-amarillo{ background:#e8b400; } .cdot.c-azul{ background:#2f7bd9; } .cdot.c-gris{ background:#9aa0a6; } .cdot.c-rosa{ background:#e56aa6; }
+  .gbar{ position:absolute; border-radius:4px; } .gbar.plan{ top:2px; height:7px; background:var(--accent-soft); border:1px solid var(--accent); box-sizing:border-box; } .gbar.real{ top:11px; height:7px; background:var(--accent); }   .cdot.c-naranja{ background:#f08a24; } .cdot.c-rojo{ background:#d64545; } .badge-c.c-rojo{ color:#d64545; }
+  .gd-wrap{ overflow-x:auto; border:1px solid var(--border); border-radius:10px; } .gdia{ border-collapse:separate; border-spacing:0; font-size:11px; min-width:100%; }
+  .gdia th,.gdia td{ padding:0; } .gdia .gd-name{ position:sticky; left:0; z-index:2; background:var(--surface); min-width:210px; max-width:210px; padding:4px 8px; text-align:left; border-right:1px solid var(--border); font-size:12px; vertical-align:middle; }
+  .gd-pn{ font-size:12px; text-align:left; } .gd-mot{ font-size:10.5px; line-height:1.2; margin-top:2px; }
+  .gd-h1 th,.gd-h2 th{ background:var(--surface-alt); font-weight:600; color:var(--text-secondary); text-align:center; height:18px; border-bottom:1px solid var(--border); }
+  .gd-d{ min-width:27px; width:27px; } .gd-d.nb{ background:var(--border); opacity:.8; } .gd-d.hoy{ background:#d64545 !important; color:#fff !important; }
+  .gd-grp .gd-name{ background:var(--surface-alt); font-weight:700; border-top:1px solid var(--border); }
+  .gd-grp td:not(.gd-name){ background:var(--surface-alt); }
+  .gd-c{ height:17px; min-width:27px; text-align:center; font-size:10px; font-weight:700; border-right:1px solid rgba(128,128,128,.12); border-bottom:1px solid rgba(128,128,128,.12); color:#fff; }
+  .gd-c.nb{ background:rgba(128,128,128,.10); } .gd-c.hoy{ box-shadow:inset 2px 0 0 #d64545, inset -2px 0 0 #d64545; }
+  .gd-r2 .gd-c{ border-bottom:2px solid var(--border); }
+  .gd-c.e-plan{ background:#bcd6f7; } .gd-c.e-gris{ background:#cfd3d8; } .gd-c.e-rosa{ background:#f7c7dd; } .gd-c.e-ext{ background:repeating-linear-gradient(45deg,#bcd6f7,#bcd6f7 3px,transparent 3px,transparent 6px); }
+  .gd-c.aus{ background:repeating-linear-gradient(45deg,#c9a7e8,#c9a7e8 3px,#e8d9f7 3px,#e8d9f7 6px); color:#4a2a70; }
+  .gd-c.r-act,.gk.r-act{ background:#2f9e44; } .gd-c.r-nb{ background:#b9dfc1; }
+  .gd-c.r-congelado,.gk.r-congelado{ background:#e8b400; color:#4a3900; } .gd-c.r-ambiente,.gk.r-ambiente{ background:#f08a24; } .gd-c.r-bug,.gk.r-bug{ background:#2f7bd9; }
+  .gd-c.r-multi{ background:linear-gradient(135deg,#e8b400 33%,#f08a24 33% 66%,#2f7bd9 66%); text-shadow:0 0 2px rgba(0,0,0,.6); }
+  .gd-c.r-multi.m-ambiente.m-bug:not(.m-congelado){ background:linear-gradient(135deg,#f08a24 50%,#2f7bd9 50%); } .gd-c.r-multi.m-congelado.m-bug:not(.m-ambiente){ background:linear-gradient(135deg,#e8b400 50%,#2f7bd9 50%); } .gd-c.r-multi.m-congelado.m-ambiente:not(.m-bug){ background:linear-gradient(135deg,#e8b400 50%,#f08a24 50%); }
+  .gd-c.r-parc{ box-shadow:inset 0 -4px 0 #f08a24; } .gd-c.r-venc{ box-shadow:inset 0 0 0 2px #d64545; } .gd-c.r-cierre{ background:#1f7a33; }
+  .gk{ display:inline-block; width:17px; height:14px; border-radius:3px; margin-right:6px; vertical-align:middle; text-align:center; font-size:10px; font-weight:700; line-height:14px; color:#fff; } .gk.e-plan{ background:#bcd6f7; } .gk.e-ext{ background:repeating-linear-gradient(45deg,#bcd6f7,#bcd6f7 3px,transparent 3px,transparent 6px); border:1px solid #bcd6f7; } .gk.e-gris{ background:#cfd3d8; } .gk.e-rosa{ background:#f7c7dd; } .gk.aus{ background:repeating-linear-gradient(45deg,#c9a7e8,#c9a7e8 3px,#e8d9f7 3px,#e8d9f7 6px); color:#4a2a70; } .gk.r-parc{ box-shadow:inset 0 -4px 0 #f08a24; } .gk.r-venc{ box-shadow:inset 0 0 0 2px #d64545; }
+  .cdot{ display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:middle; background:#9aa0a6; } .cdot.c-verde,.cdot.c-cerrado{ background:#2f9e44; } .cdot.c-amarillo{ background:#e8b400; } .cdot.c-azul{ background:#2f7bd9; } .cdot.c-gris{ background:#9aa0a6; } .cdot.c-rosa{ background:#e56aa6; }
   .legend{ display:flex; flex-wrap:wrap; gap:14px; margin:6px 0 12px; font-size:12px; color:var(--text-secondary); } .badge-c{ display:inline-flex; align-items:center; font-size:12px; font-weight:600; }
   .gbar.plan.c-gris{ background:#d5d8dc; border-color:#9aa0a6; } .gbar.plan.c-rosa{ background:#f7c7dd; border-color:#e56aa6; } .gbar.plan.ext{ background:repeating-linear-gradient(45deg,var(--accent-soft),var(--accent-soft) 3px,transparent 3px,transparent 6px); border:1px dashed var(--accent); box-sizing:border-box; }
   .gbar.real.sg-activo{ background:#2f9e44; } .gbar.real.sg-congelado,.gbar.real.sg-ambiente{ background:#e8b400; } .gbar.real.sg-bug{ background:#2f7bd9; }
@@ -1301,7 +1320,7 @@ const MOTIVOS = ['Ambiente','Datos de prueba','Accesos / permisos','Build / desp
 function emptySlot(k){ return { e:'libre', d:'', m:'', bugs:[] }; }
 function emptyDay(analystId, fecha){
   const slots = {}; SLOTS.forEach(s => { slots[s.k] = emptySlot(s.k); });
-  return { analystId, fecha, slots, extras:false, extrasNota:'', apoyo:[], updatedAt:null, updatedBy:null };
+  return { analystId, fecha, slots, extras:false, extrasNota:'', apoyo:[], turnos:{m:'', t:''}, updatedAt:null, updatedBy:null };
 }
 function normDay(d){
   const day = Object.assign(emptyDay(d.analystId, d.fecha), d);
@@ -2543,25 +2562,30 @@ function ausMap(){
   });
   return m;
 }
-/* Días hábiles en que un proyecto está pausado (para el motor): congelado por prioridad, falla de ambiente total y bug stopper abierto. */
-function pausasDe(p){
+/* Causas por día hábil de un proyecto (para el motor y el cronograma): Map(día → ['congelado' | 'ambiente' | 'bug' | 'parcial', ...]).
+   congelado = prioridad · ambiente = falla de ambiente total · bug = bug stopper abierto · parcial = falla de ambiente parcial (no frena el plazo). */
+function pausasDetDe(p){
   const m = new Map(), entries = segs.filter(e => e.projectId===p.id), t = ymd(new Date());
   if(!entries.length) return m;
-  const add = (a, b, incl, tipo) => { if(!a) return; bizList(a, b, incl).forEach(d => { if(!m.has(d) || tipo==='bug' || (tipo==='congelado' && m.get(d)==='ambiente')) m.set(d, tipo); }); };
+  const add = (a, b, incl, tipo) => { if(!a) return; bizList(a, b, incl).forEach(d => { const l = m.get(d) || []; if(!l.includes(tipo)) l.push(tipo); m.set(d, l); }); };
   const fz = freezeInfo(entries, t);
   fz.intervals.forEach(i => add(i.desde, i.hasta, false, 'congelado'));
   if(fz.current) add(fz.current.desde, t, true, 'congelado');
   fz.env.total.forEach(i => { if(i.abierto) add(i.desde, t, true, 'ambiente'); else add(i.desde, i.hasta, false, 'ambiente'); });
+  fz.env.parcial.forEach(i => { if(i.abierto) add(i.desde, t, true, 'parcial'); else add(i.desde, i.hasta, false, 'parcial'); });
   entries.filter(e => e.tipo==='stopper' && e.fecha).forEach(e => {
     if(e.estado==='resuelto'){ const fin = String(e.resueltoEn || e.fecha).slice(0,10); add(e.fecha, fin < e.fecha ? e.fecha : fin, false, 'bug'); }
     else add(e.fecha, t, true, 'bug');
   });
+  const ORD = { bug:0, ambiente:1, congelado:2, parcial:3 };
+  m.forEach(l => l.sort((x,y) => ORD[x] - ORD[y]));
   return m;
 }
 function bugsAbiertosDe(p){ const d = azDoc(p); return d && d.bugs && d.bugs.length ? d.bugs.filter(b => !isClosedState(b.e)).length : 0; }
 function indEngine(){
-  const pcache = new Map();
-  return QIND.make({ pausas: p => { if(!pcache.has(p.id)) pcache.set(p.id, pausasDe(p)); return pcache.get(p.id); }, bugsAbiertos: bugsAbiertosDe, today: ymd(new Date()), isBizDay, bizDaysBetween, planEnd, addDays: (s,n) => ymd(addDays(parseYmd(s), n)), toYmd: toYmdLocal,
+  const pcache = new Map(), det = p => { if(!pcache.has(p.id)) pcache.set(p.id, pausasDetDe(p)); return pcache.get(p.id); };
+  const pcache2 = new Map();
+  return QIND.make({ pausasDet: det, pausas: p => { if(!pcache2.has(p.id)){ const m = new Map(); det(p).forEach((l, d) => { const c = l.filter(x => x!=='parcial'); if(c.length) m.set(d, c[0]); }); pcache2.set(p.id, m); } return pcache2.get(p.id); }, bugsAbiertos: bugsAbiertosDe, today: ymd(new Date()), isBizDay, bizDaysBetween, planEnd, addDays: (s,n) => ymd(addDays(parseYmd(s), n)), toYmd: toYmdLocal,
     isClosed, closedAt, isReceived, isDesest, progressAt: entregaAt, ausencias: ausMap(),
     qaNow: p => { const qi = qaInfo(p); return qi && qi.c.valid ? qi.c.cert : null; } });
 }
@@ -2836,9 +2860,56 @@ async function ausDel(id){
   indBusy = false; render();
 }
 /* ---------- plan de trabajo ---------- */
-const COLOR_PLAN = { verde:'Probando', amarillo:'Congelado / falla de ambiente', azul:'Bug abierto', gris:'Backlog / próximo', rosa:'Proyecto de avance', cerrado:'Cerrado' };
+const COLOR_PLAN = { verde:'Probando', amarillo:'Congelado por prioridad', naranja:'Falla de ambiente', azul:'Bug abierto', rojo:'Vencido sin certificar', gris:'Backlog / próximo', rosa:'Proyecto de avance', cerrado:'Cerrado' };
 const SEG_LAB = { activo:'Probando', congelado:'Congelado', ambiente:'Falla de ambiente', bug:'Bug stopper abierto' };
 const ESTADO_PLAN = { en_pruebas:['En pruebas','badge-activo'], proximo:['Próximo a probar','badge-parcial'], backlog:['Backlog QA','badge-pendiente'], cerrado:['Cerrado','badge-certificado'] };
+/* Cronograma día por día (como el Excel): por proyecto una fila «Estimado» y otra «Real», con la causa de cada día detenido. */
+const DOW = ['D','L','M','M','J','V','S'];
+const CAUSA_LET = { congelado:'C', ambiente:'A', bug:'B', parcial:'p' };
+const CAUSA_NOM = { congelado:'Congelado por prioridad', ambiente:'Falla de ambiente (total)', bug:'Bug stopper abierto', parcial:'Falla de ambiente parcial (los días cuentan, sin meta diaria)' };
+function ganttDiaHtml(who, an, abiertos, g0, today){
+  const R = QIND.monthRange(g0), days = []; for(let d = R.first; d <= R.last; d = ymd(addDays(parseYmd(d), 1))) days.push(d);
+  const wd = d => parseYmd(d).getDay(), hoyCol = d => d===today ? ' hoy' : '';
+  const nbClass = d => !isBizDay(d) ? ' nb' : '';
+  const head = `<tr class="gd-h1"><th class="gd-name" rowspan="2">Analista / proyecto</th>${days.map(d => `<th class="gd-d${nbClass(d)}${hoyCol(d)}" title="${escapeHtml(fmtDay(d))}">${DOW[wd(d)]}</th>`).join('')}</tr>
+    <tr class="gd-h2">${days.map(d => `<th class="gd-d${nbClass(d)}${hoyCol(d)}">${+d.slice(8)}</th>`).join('')}</tr>`;
+  const grupos = (who==='todos' ? an : an.filter(a => a.id===who)).map(a => {
+    const rs = abiertos.filter(r => r.analistaId===a.id && (r.inicio || r.inicioReal) && (r.inicio || r.inicioReal) <= R.last && (r.finPlan || r.cierre || today) >= R.first);
+    const ausA = ausDocs.filter(x => String(x.userId)===a.id && x.hasta >= R.first && x.desde <= R.last);
+    if(!rs.length && !ausA.length) return '';
+    const g = [`<tr class="gd-grp"><td class="gd-name" colspan="${days.length+1}">${escapeHtml(a.name)}</td></tr>`];
+    if(ausA.length) g.push(`<tr><td class="gd-name"><span class="small">Ausencias</span></td>${days.map(d => { const x = ausA.find(z => d >= z.desde && d <= z.hasta); return `<td class="gd-c${nbClass(d)}${hoyCol(d)}${x && isBizDay(d) ? ' aus' : ''}" ${x ? `title="${escapeHtml(ausLabel(x.tipo) + ': ' + fmtDay(x.desde) + ' → ' + fmtDay(x.hasta))}"` : ''}>${x && isBizDay(d) ? 'V' : ''}</td>`; }).join('')}</tr>`);
+    rs.forEach(r => {
+      const fin = r.cierre || today, pb = r.finPlanBase || r.finPlan, pf = r.finPlan || pb;
+      const proximo = r.color==='gris' || r.color==='rosa';
+      const lab = `<td class="gd-name" rowspan="2" title="${escapeHtml(r.nombre + (r.motivo ? ' · ' + r.motivo : ''))}"><span class="cdot c-${r.color}"></span><button type="button" class="namebtn gd-pn" data-act="open-project" data-id="${escapeHtml(r.id)}">${escapeHtml(r.nombre)}</button>${r.motivo ? `<div class="small gd-mot">${escapeHtml(r.motivo)}</div>` : ''}</td>`;
+      const est = days.map(d => {
+        let c = '', tt = '';
+        if(r.inicio && pb && d >= r.inicio && d <= pb){ c = proximo ? ' e-' + r.color : ' e-plan'; tt = 'Estimado'; }
+        else if(pb && pf && d > pb && d <= pf){ c = ' e-ext'; tt = 'Corrido por pausas o ausencias'; }
+        return `<td class="gd-c${nbClass(d)}${hoyCol(d)}${c}" ${tt ? `title="${escapeHtml(fmtDay(d) + ' · ' + tt)}"` : ''}></td>`;
+      }).join('');
+      const real = days.map(d => {
+        let c = '', t = '', tt = '';
+        if(r.inicioReal && d >= r.inicioReal && d <= fin){
+          if(!isBizDay(d)) c = ' r-nb';
+          else {
+            const cs = (r.dias && r.dias[d]) || [], paus = cs.filter(x => x!=='parcial');
+            if(paus.length){ c = ' r-p r-' + (paus.length>1 ? 'multi ' + paus.map(x => 'm-' + x).join(' ') : paus[0]); t = paus.map(x => CAUSA_LET[x]).join(''); tt = paus.map(x => CAUSA_NOM[x]).join(' + '); }
+            else { c = ' r-act'; tt = 'Probando'; if(cs.includes('parcial')){ c += ' r-parc'; t = 'p'; tt += ' · ' + CAUSA_NOM.parcial; } if(!r.cierre && pf && d > pf){ c += ' r-venc'; tt += ' · vencido sin certificar'; } }
+          }
+          if(r.cierre && d === r.cierre){ t = '✓'; tt = 'Certificado'; c += ' r-cierre'; }
+        }
+        return `<td class="gd-c${nbClass(d)}${hoyCol(d)}${c}" ${tt ? `title="${escapeHtml(fmtDay(d) + ' · ' + tt)}"` : ''}>${t}</td>`;
+      }).join('');
+      g.push(`<tr class="gd-r1">${lab}${est}</tr><tr class="gd-r2">${real}</tr>`);
+    });
+    return g.join('');
+  }).join('');
+  const leg = [['<span class="gk r-act"></span>','Probando'],['<span class="gk r-congelado">C</span>','Congelado por prioridad'],['<span class="gk r-ambiente">A</span>','Falla de ambiente (total: no corre el plazo)'],['<span class="gk r-bug">B</span>','Bug stopper abierto'],['<span class="gk r-act r-parc">p</span>','Falla parcial (cuenta, sin meta)'],['<span class="gk r-act r-venc"></span>','Vencido sin certificar'],['<span class="gk e-plan"></span>','Estimado'],['<span class="gk e-ext"></span>','Corrido por pausas / ausencias'],['<span class="gk e-gris"></span>','Backlog / próximo'],['<span class="gk e-rosa"></span>','Proyecto de avance'],['<span class="gk aus">V</span>','Ausencia']];
+  return `<div class="legend">${leg.map(([k,l]) => `<span class="leg">${k}${l}</span>`).join('')}</div>
+    ${grupos ? `<div class="gd-wrap"><table class="gdia"><thead>${head}</thead><tbody>${grupos}</tbody></table></div>` : '<div class="empty">No hay proyectos con fechas en este mes.</div>'}`;
+}
 function viewPlanQA(){
   const M = indEngine(), an = indPeople(M);
   const who = indPlanWho==='todos' || an.some(a => a.id===indPlanWho) ? indPlanWho : 'todos';
@@ -2850,24 +2921,10 @@ function viewPlanQA(){
   const cargaRows = (who==='todos' ? an : an.filter(a => a.id===who)).map(a => ({ a, c: meses.map(ym => M.carga(projects, a.id, ym)) }));
   const cargaHtml = `<div class="panel"><div class="panel-head"><div><h2>Carga por analista</h2><p class="hint">Fracción de los días hábiles del mes que cada analista tiene ocupada (cada día se reparte en partes iguales entre sus proyectos activos). «Real» solo hasta hoy; en el Excel esto eran los colores del cronograma.</p></div></div>
     ${cargaRows.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Analista</th>${meses.map(m => `<th class="num">${QIND.mesCorto(m)}</th>`).join('')}</tr></thead><tbody>${cargaRows.map(r => `<tr><td data-label="Analista">${escapeHtml(r.a.name)}</td>${r.c.map((c,i) => `<td class="num" data-label="${QIND.mesCorto(meses[i])}"><strong>${pc1(c.planeado)}</strong> <span class="small">plan</span>${c.real==null ? '' : `<br><span class="small">${pc1(c.real)} real</span>`}<br><span class="small">libre según plan: ${pc1(c.disponible)}</span>${c.diasAusente ? `<br><span class="small">${c.diasAusente} d de ausencia</span>` : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">Sin analistas con proyectos.</div>'}</div>`;
-  /* cronograma (gantt) */
-  const g0 = (indGanttYm || indNowYm()), gFirst = g0 + '-01', gLastYm = QIND.addMonths(g0, 3), gLast = QIND.monthRange(gLastYm).last;
-  const span = Math.max(1, Math.round((parseYmd(gLast) - parseYmd(gFirst)) / 86400000) + 1);
-  const pos = d => Math.max(0, Math.min(100, (Math.round((parseYmd(d) - parseYmd(gFirst)) / 86400000)) / span * 100));
-  const bar = (a, b, cls, title) => { if(!a || !b || b < gFirst || a > gLast) return ''; const l = pos(a < gFirst ? gFirst : a), r = Math.max(l + 0.6, pos(b > gLast ? gLast : b) + 100/span); return `<div class="gbar ${cls}" style="left:${l}%;width:${Math.min(100-l, r-l)}%;" title="${escapeHtml(title)}"></div>`; };
-  const gm = []; for(let i=0;i<4;i++) gm.push(QIND.addMonths(g0, i));
-  const head = `<div class="ghead">${gm.map(m => { const days = QIND.monthRange(m).last.slice(8); return `<div style="flex:${days};">${QIND.mesCorto(m)}</div>`; }).join('')}</div>`;
-  const tl = today >= gFirst && today <= gLast ? `<div class="gtoday" style="left:${pos(today)}%;" title="Hoy"></div>` : '';
-  const grupos = (who==='todos' ? an : an.filter(a => a.id===who)).map(a => {
-    const rs = abiertos.filter(r => r.analistaId===a.id && (r.inicio || r.inicioReal));
-    if(!rs.length) return '';
-    const ausA = ausDocs.filter(x => String(x.userId)===a.id && x.hasta >= gFirst && x.desde <= gLast);
-    const ausRow = ausA.length ? `<div class="grow"><div class="glabel">Ausencias</div><div class="gtrack">${tl}${ausA.map(x => bar(x.desde, x.hasta, 'aus', ausLabel(x.tipo) + ': ' + fmtDay(x.desde) + ' → ' + fmtDay(x.hasta))).join('')}</div></div>` : '';
-    return `<div class="ggroup"><div class="gname">${escapeHtml(a.name)}</div>${ausRow}${rs.map(r => `<div class="grow"><div class="glabel" title="${escapeHtml(r.nombre + (r.motivo ? ' · ' + r.motivo : ''))}"><span class="cdot c-${r.color}"></span>${escapeHtml(r.nombre)}</div><div class="gtrack">${tl}${bar(r.inicio, r.finPlanBase || r.finPlan, 'plan c-' + (r.color==='gris' || r.color==='rosa' ? r.color : 'n'), 'Estimado: ' + fmtDay(r.inicio) + ' → ' + fmtDay(r.finPlanBase || r.finPlan))}${r.finPlan && r.finPlanBase && r.finPlan > r.finPlanBase ? bar(ymd(addDays(parseYmd(r.finPlanBase), 1)), r.finPlan, 'plan ext', 'Corrido por ' + [r.conPausa ? 'congelamientos, bugs o fallas de ambiente' : '', r.conAusencia ? 'ausencias' : ''].filter(Boolean).join(' y ') + ' hasta el ' + fmtDay(r.finPlan)) : ''}${(r.segmentos && r.segmentos.length ? r.segmentos : [{desde:r.inicioReal, hasta:r.cierre || today, tipo:'activo'}]).map(sg => bar(sg.desde, sg.hasta, 'real sg-' + sg.tipo, (SEG_LAB[sg.tipo] || 'Probando') + ': ' + fmtDay(sg.desde) + ' → ' + fmtDay(sg.hasta))).join('')}</div></div>`).join('')}</div>`;
-  }).join('');
-  const leyenda = `<div class="legend">${Object.keys(COLOR_PLAN).filter(k => k!=='cerrado').map(k => `<span class="leg"><span class="cdot c-${k}"></span>${COLOR_PLAN[k]}</span>`).join('')}</div>`;
-  const gantt = `<div class="panel"><div class="panel-head"><div><h2>Cronograma</h2><p class="hint">Barra de arriba = fechas estimadas (inicio de pruebas → fin estimado); la parte rayada es lo que se corrió por congelamientos, bugs, fallas de ambiente o ausencias. Barra de abajo = lo real, por colores.</p></div>${indMonthNav(g0, 'ind-gmes')}</div>
-    ${leyenda}${grupos ? `<div class="gantt">${head}${grupos}</div>` : '<div class="empty">No hay proyectos con fechas en este rango.</div>'}</div>`;
+  /* cronograma día por día */
+  const g0 = (indGanttYm || indNowYm());
+  const gantt = `<div class="panel"><div class="panel-head"><div><h2>Cronograma día por día</h2><p class="hint">Por proyecto, una fila «Estimado» (lo planeado; las rayas son lo que se corrió) y una «Real» con el estado de cada día. Las letras dicen por qué estuvo detenido: C congelado por prioridad, A falla de ambiente total, B bug stopper (si coinciden varias se ven todas). Pasa el cursor por un día para ver el detalle.</p></div>${indMonthNav(g0, 'ind-gmes')}</div>
+    ${ganttDiaHtml(who, an, abiertos, g0, today)}</div>`;
   /* tabla de proyectos */
   const orden = { en_pruebas:0, proximo:1, backlog:2 };
   const conFecha = abiertos.filter(r => r.estado!=='backlog' || r.inicio).sort((x,y) => (orden[x.estado]-orden[y.estado]) || (x.finPlan||'9').localeCompare(y.finPlan||'9') || x.nombre.localeCompare(y.nombre,'es'));
@@ -3934,14 +3991,19 @@ function casosOf(a, date){
 function analystProjects(a){
   return a && a.userId ? projects.filter(p => p.asignacion && p.asignacion.analista && Number(p.asignacion.analista.id)===Number(a.userId)) : [];
 }
+/* ¿Había un bug stopper abierto ese día? (desde su fecha hasta el día en que se marcó resuelto) */
+function stopperOn(p, d){
+  return segs.some(e => e.projectId===p.id && e.tipo==='stopper' && e.fecha && d >= e.fecha && (e.estado!=='resuelto' || d < String(e.resueltoEn || e.fecha).slice(0,10)));
+}
 function frozenOn(p, d){
   const fi = freezeInfo(segs.filter(e => e.projectId===p.id), d);
-  return fi.intervals.some(i => d >= i.desde && d < i.hasta) || !!(fi.current && d >= fi.current.desde) || fi.env.total.some(i => envCubre(i, d)) || fi.env.parcial.some(i => envCubre(i, d));
+  return fi.intervals.some(i => d >= i.desde && d < i.hasta) || !!(fi.current && d >= fi.current.desde) || fi.env.total.some(i => envCubre(i, d)) || fi.env.parcial.some(i => envCubre(i, d)) || stopperOn(p, d);
 }
-/* Motivo por el que un proyecto no exige la meta ese día: 'prioridad', 'ambiente_total' o 'ambiente_parcial' ('' si la exige). */
+/* Motivo por el que un proyecto no exige la meta ese día: 'prioridad', 'bug' (stopper abierto), 'ambiente_total' o 'ambiente_parcial' ('' si la exige). */
 function exentoMotivo(p, d){
   const fi = freezeInfo(segs.filter(e => e.projectId===p.id), d);
   if(fi.intervals.some(i => d >= i.desde && d < i.hasta) || (fi.current && d >= fi.current.desde)) return 'prioridad';
+  if(stopperOn(p, d)) return 'bug';
   if(fi.env.total.some(i => envCubre(i, d))) return 'ambiente_total';
   if(fi.env.parcial.some(i => envCubre(i, d))) return 'ambiente_parcial';
   return '';
@@ -3959,6 +4021,20 @@ function inTestingWindow(p, d){
 function activeOnDay(p, d){ return inTestingWindow(p, d) && !frozenOn(p, d); }
 /* Proyectos del analista que ese día seguían abiertos en pruebas pero congelados: siguen visibles, solo que no exigen la meta. */
 function frozenProjectsOn(a, d){ return analystProjects(a).filter(p => inTestingWindow(p, d) && frozenOn(p, d)); }
+/* Casos que le quedaban por ejecutar a un proyecto al empezar un día (casos aplicables − ejecutados antes de ese día). null si no se puede saber. */
+function pendAlInicio(p, date){
+  const d = azBugs.get(p.id); if(!(p.azureTest && d && d.tests && d.tests.counts && d.tests.total > 0)) return null;
+  const base = d.tests.total - (d.tests.counts.na || 0); if(!(base > 0)) return null;
+  let usados = 0; const ex = d.execDays || {};
+  Object.keys(ex).forEach(f => { if(f < date) Object.keys(ex[f]).forEach(u => { const v = ex[f][u]; usados += (v[0]|0) + (v[1]|0) + (v[2]|0); }); });
+  return Math.max(0, base - usados);
+}
+/* Casos que se exigen ese día: la meta, o menos si a los proyectos en pruebas les quedaban menos casos por ejecutar. */
+function exigMetaDia(act, date){
+  let tot = 0;
+  for(const p of act){ const q = pendAlInicio(p, date); if(q==null) return CASOS_META; tot += q; }
+  return Math.min(CASOS_META, tot);
+}
 /* Estado de la meta de un día: cumple / incumple / en_curso (hoy, aún sin llegar) / sin_azure / sin_proyecto / libre / futuro */
 function metaOf(a, date){
   const today = ymd(new Date()), c = casosOf(a, date), r = {date, c, k:'', act:[], noAz:[]};
@@ -3966,23 +4042,27 @@ function metaOf(a, date){
   if(!isBizDay(date)){ r.k = 'libre'; return r; }
   analystProjects(a).forEach(p => { if(activeOnDay(p, date)) (p.azureTest ? r.act : r.noAz).push(p); });
   r.fz = frozenProjectsOn(a, date); r.fzm = r.fz.map(p => exentoMotivo(p, date));
-  if(!r.act.length) r.k = r.noAz.length ? 'sin_azure' : (r.fz.length ? 'congelado' : 'sin_proyecto');
-  else if(c.tot >= CASOS_META) r.k = 'cumple';
+  if(!r.act.length){ r.k = r.noAz.length ? 'sin_azure' : (r.fz.length ? 'congelado' : 'sin_proyecto'); return r; }
+  r.exig = exigMetaDia(r.act, date);
+  if(r.exig === 0) r.k = 'sin_casos';
+  else if(c.tot >= r.exig) r.k = 'cumple';
   else r.k = date===today ? 'en_curso' : 'incumple';
   return r;
 }
 function metaBadge(m, short){
-  const falta = Math.max(0, CASOS_META - m.c.tot);
+  const ex = m.exig || CASOS_META, falta = Math.max(0, ex - m.c.tot), pocos = ex < CASOS_META ? ' · solo quedaban ' + ex + ' por probar' : '';
   switch(m.k){
-    case 'cumple': return `<span class="badge ans-cumple"><span class="dot"></span>${short ? '✓ ' + m.c.tot : '✓ Meta cumplida · ' + m.c.tot + ' casos'}</span>`;
-    case 'incumple': return `<span class="badge ans-incumple"><span class="dot"></span>${short ? '✗ ' + m.c.tot : '✗ Bajo la meta · ' + m.c.tot + ' de ' + CASOS_META}</span>`;
-    case 'en_curso': return `<span class="badge badge-parcial"><span class="dot"></span>${short ? m.c.tot + ' · faltan ' + falta : 'En curso · ' + m.c.tot + ' de ' + CASOS_META + ' (faltan ' + falta + ')'}</span>`;
+    case 'cumple': return `<span class="badge ans-cumple"><span class="dot"></span>${short ? '✓ ' + m.c.tot : '✓ Meta cumplida · ' + m.c.tot + ' casos' + pocos}</span>`;
+    case 'incumple': return `<span class="badge ans-incumple"><span class="dot"></span>${short ? '✗ ' + m.c.tot : '✗ Bajo la meta · ' + m.c.tot + ' de ' + ex + pocos}</span>`;
+    case 'en_curso': return `<span class="badge badge-parcial"><span class="dot"></span>${short ? m.c.tot + ' · faltan ' + falta : 'En curso · ' + m.c.tot + ' de ' + ex + ' (faltan ' + falta + ')'}</span>`;
     case 'sin_azure': return `<span class="badge badge-pendiente" title="El proyecto en pruebas no tiene un plan de Azure Test Plans vinculado"><span class="dot"></span>${short ? 'Sin plan Azure' : 'Sin plan de Azure vinculado'}</span>`;
     case 'congelado': {
-      const amb = m.fzm && m.fzm.length && m.fzm.every(x => x.indexOf('ambiente')===0), names = esc2(m.fz.map(p => p.name).join(', '));
+      const amb = m.fzm && m.fzm.length && m.fzm.every(x => x.indexOf('ambiente')===0), bug = m.fzm && m.fzm.length && m.fzm.every(x => x==='bug'), names = esc2(m.fz.map(p => p.name).join(', '));
+      if(bug) return `<span class="badge badge-pendiente" title="${names}: bug stopper abierto; no se exige la meta"><span class="dot"></span>${short ? '⛔ Bug stopper' : '⛔ Bug stopper abierto · no se exige la meta'}</span>`;
       return amb ? `<span class="badge badge-pendiente" title="${names}: falla de ambiente abierta; no se exige la meta"><span class="dot"></span>${short ? '🧊 Falla de ambiente' : '🧊 Falla de ambiente · no se exige la meta'}</span>`
         : `<span class="badge badge-pendiente" title="${names} está congelado o tiene una falla de ambiente: no se exige la meta"><span class="dot"></span>${short ? '❄ Congelado' : '❄ Proyecto congelado · no se exige la meta'}</span>`;
     }
+    case 'sin_casos': return `<span class="badge badge-pendiente" title="A los proyectos en pruebas ya no les quedaban casos por ejecutar"><span class="dot"></span>${short ? 'Sin casos pendientes' : 'Sin casos por ejecutar · no se exige la meta'}</span>`;
     case 'sin_proyecto': return `<span class="badge badge-pendiente"><span class="dot"></span>${short ? '—' : 'Sin proyecto en pruebas'}</span>`;
     case 'libre': return `<span class="badge badge-pendiente"><span class="dot"></span>${short ? '—' : 'Día no hábil'}</span>`;
     default: return '<span class="small">—</span>';
@@ -4088,17 +4168,38 @@ function bitTeamHtml(){
     <div class="daytiles">${tile('Analistas con registro', tot.conReg + ' / ' + analistas.length)}${tile('Probando', h1(tot.prueba))}${tile('Bloqueado', h1(tot.bloqueado))}${tile('Casos ejecutados', tot.casos||0, 'meta ' + CASOS_META + ' por día hábil' + (tot.apoyoCasos ? ' · ' + tot.apoyoCasos + ' de apoyo' : ''))}${tile('Casos creados', tot.creados||0, 'cargados en Azure')}${tile('Apoyo a otros proyectos', h1(tot.apoyoH), (tot.apoyoCasos||0) + ' casos ejecutados')}${tile('Bugs reportados', tot.bugs||0, (tot.bugMin||0) + ' min')}</div>
     <div class="banner banner-info" style="margin-bottom:14px;"><span>📝</span><span>${esc2(sumTxt)}</span></div>${window.__me ? '' : '<div style="margin-bottom:14px;">' + addAnalystForm() + '</div>'}
     <div class="tablewrap"><table class="stack bitteam"><thead><tr><th>Analista</th><th>En pruebas</th><th class="num">Casos</th><th class="num">Meta ${CASOS_META}/día</th><th class="num">Creados</th><th class="num" title="Horas registradas y casos ejecutados en proyectos de otros analistas">Apoyo</th><th class="num">Probando</th><th class="num">Bloqueado</th><th class="num">% bloqueo</th><th class="num">Bugs</th><th class="num" title="Días con registro / días extras">Días reg. / extra</th><th>Motivos de bloqueo</th></tr></thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>
-    <p class="small" style="margin:10px 0 0;">Los casos ejecutados vienen de Azure Test Plans (quién y cuándo ejecutó cada caso: exitosos, fallidos y bloqueados). La meta de ${CASOS_META} casos aplica en días hábiles en que el analista tiene un proyecto en pruebas con plan de Azure vinculado. Si un caso se vuelve a ejecutar otro día, Azure solo conserva la última ejecución.</p></div>`;
+    <p class="small" style="margin:10px 0 0;">Los casos ejecutados vienen de Azure Test Plans (quién y cuándo ejecutó cada caso: exitosos, fallidos y bloqueados). La meta de ${CASOS_META} casos aplica en días hábiles en que el analista tiene un proyecto en pruebas con plan de Azure vinculado. No se exige si el proyecto está congelado, tiene un bug stopper abierto o una falla de ambiente, ni más allá de los casos que le quedaban por ejecutar (si quedaban menos de ${CASOS_META}, la meta es esa cantidad). Si un caso se vuelve a ejecutar otro día, Azure solo conserva la última ejecución.</p></div>`;
 }
 
 /* ---- vista de un analista ---- */
+/* Proyectos en paralelo: cuando el analista prueba 2 o más proyectos el mismo día, indica cuál va en la mañana y cuál en la tarde. */
+const TURNO_M = '8:00 am – 12:30 pm', TURNO_T = '2:00 – 5:00 pm';
+function turnosDe(a, date){ const d = getDay(a.id, date); const t = d && d.turnos ? d.turnos : {}; return { m: t.m || '', t: t.t || '' }; }
+function turnosDayHtml(a){
+  const date = bit.date, m = metaOf(a, date);
+  if(m.k==='futuro' || m.k==='libre') return '';
+  const lista = m.act.concat(m.noAz);
+  if(lista.length < 2) return '';
+  const t = turnosDe(a, date), falta = !t.m || !t.t;
+  const opt = v => `<option value="">Elige…</option>${lista.map(p => `<option value="${esc2(p.id)}" ${v===p.id?'selected':''}>${esc2(p.name)}</option>`).join('')}`;
+  return `<div class="casosbox" style="margin-top:12px;"><div class="flexrow" style="justify-content:space-between;align-items:center;margin-bottom:6px;"><strong>Proyectos en paralelo (${lista.length})</strong>${falta ? '<span class="badge badge-parcial"><span class="dot"></span>Falta indicar los turnos</span>' : '<span class="badge ans-cumple"><span class="dot"></span>Turnos registrados</span>'}</div>
+    <p class="small" style="margin:0 0 10px;">Este día pruebas ${lista.length} proyectos a la vez. ¿Cuál probaste en la mañana y cuál en la tarde?</p>
+    <div class="rowgrid"><div><label class="field-label" for="turnoM">Mañana (${TURNO_M})</label><select id="turnoM" data-f="turnoM">${opt(t.m)}</select></div>
+      <div><label class="field-label" for="turnoT">Tarde (${TURNO_T})</label><select id="turnoT" data-f="turnoT">${opt(t.t)}</select></div></div></div>`;
+}
+function turnoChip(a, pid){ const t = turnosDe(a, bit.date); const l = []; if(t.m===pid) l.push('Mañana'); if(t.t===pid) l.push('Tarde'); return l.length ? ' <span class="badge badge-activo"><span class="dot"></span>' + l.join(' y ') + '</span>' : ''; }
+function turnoChange(f, el){
+  if(f!=='turnoM' && f!=='turnoT') return false;
+  const d = ensureDay(bit.analystId, bit.date); if(!d.turnos || typeof d.turnos!=='object') d.turnos = {m:'', t:''};
+  d.turnos[f==='turnoM' ? 'm' : 't'] = el.value; queueSave(curKey()); render(); return true;
+}
 function casosDayHtml(a){
   const m = metaOf(a, bit.date), c = m.c;
   const msg = !a.userId ? 'Esta ficha no está vinculada a un usuario: los casos de Azure se cuentan por usuario.'
-    : m.k==='congelado' ? (m.fzm && m.fzm.length && m.fzm.every(x => x.indexOf('ambiente')===0) ? 'Su proyecto tiene una falla de ambiente abierta: sigue visible en su bandeja, pero no se exige la meta de casos mientras dure.' : 'Su proyecto está congelado por la prioridad de otro proyecto o por una falla de ambiente: sigue visible en su bandeja, pero no se exige la meta de casos.')
+    : m.k==='congelado' ? (m.fzm && m.fzm.length && m.fzm.every(x => x==='bug') ? 'Su proyecto tiene un bug stopper abierto: no puede avanzar y no se exige la meta de casos hasta que se resuelva.' : m.fzm && m.fzm.length && m.fzm.every(x => x.indexOf('ambiente')===0) ? 'Su proyecto tiene una falla de ambiente abierta: sigue visible en su bandeja, pero no se exige la meta de casos mientras dure.' : 'Su proyecto está congelado por la prioridad de otro proyecto o por una falla de ambiente: sigue visible en su bandeja, pero no se exige la meta de casos.')
     : m.k==='sin_azure' ? 'Tiene proyecto en pruebas pero sin plan de Azure Test Plans vinculado: vincúlalo en el proyecto para medir los casos.'
     : (!c.tot ? (m.k==='libre' ? 'Día no hábil.' : m.k==='futuro' ? '' : 'No se registraron casos ejecutados en Azure este día.') : '');
-  const rows = c.rows.map(r => `<tr><td data-label="Proyecto">${r.p ? `<button type="button" class="namebtn" data-act="open-project" data-id="${esc2(r.pid)}">${esc2(r.name)}</button>` : esc2(r.name)}${r.ayuda ? ' <span class="badge badge-parcial"><span class="dot"></span>Apoyo</span>' : ''}</td><td class="num" data-label="Exitosos">${r.ok}</td><td class="num" data-label="Fallidos">${r.fail}</td><td class="num" data-label="Bloqueados">${r.block}</td><td class="num" data-label="Total"><strong>${r.tot}</strong></td></tr>`).join('');
+  const rows = c.rows.map(r => `<tr><td data-label="Proyecto">${r.p ? `<button type="button" class="namebtn" data-act="open-project" data-id="${esc2(r.pid)}">${esc2(r.name)}</button>` : esc2(r.name)}${turnoChip(a, r.pid)}${r.ayuda ? ' <span class="badge badge-parcial"><span class="dot"></span>Apoyo</span>' : ''}</td><td class="num" data-label="Exitosos">${r.ok}</td><td class="num" data-label="Fallidos">${r.fail}</td><td class="num" data-label="Bloqueados">${r.block}</td><td class="num" data-label="Total"><strong>${r.tot}</strong></td></tr>`).join('');
   return `<div class="casosbox"><div class="flexrow" style="justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>Casos de prueba ejecutados (Azure)</strong>${metaBadge(m)}</div>
     ${rows ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Proyecto</th><th class="num">Exitosos</th><th class="num">Fallidos</th><th class="num">Bloqueados</th><th class="num">Total</th></tr></thead><tbody>${rows}</tbody><tfoot><tr class="totrow"><td><strong>Total del día</strong></td><td class="num">${c.ok}</td><td class="num">${c.fail}</td><td class="num">${c.block}</td><td class="num"><strong>${c.tot}</strong></td></tr></tfoot></table></div>` : ''}
     ${msg ? `<div class="small">${esc2(msg)}</div>` : ''}</div>`;
@@ -4155,7 +4256,7 @@ function bitAnalystHtml(a, teamViewer){
   const view = bit.view, sum = analystSummaryHtml(a, view);
   const chips = teamViewer ? `<div class="panel tight"><div class="flexrow" style="justify-content:space-between;"><div class="flexrow"><button class="btn btn-sm" data-act="bit-team" type="button">← Equipo</button><span role="tablist" aria-label="Analistas" class="flexrow">${analistas.map(x => `<button type="button" class="tab ${x.id===a.id?'active':''}" data-act="bit-analyst" data-id="${esc2(x.id)}">${esc2(x.name)}</button>`).join('')}</span></div>${addAnalystForm()}</div>${bitAdminBox(a)}</div>` : '';
   let main;
-  if(view==='dia') main = `<div class="panel">${dayViewHtml(a)}${apoyoDayHtml(a)}${casosDayHtml(a)}${creadosDayHtml(a)}</div>`;
+  if(view==='dia') main = `<div class="panel">${dayViewHtml(a)}${apoyoDayHtml(a)}${turnosDayHtml(a)}${casosDayHtml(a)}${creadosDayHtml(a)}</div>`;
   else if(view==='semana') main = `<div class="panel">${weekViewHtml(a)}${dayCellsTable(a, sum.st, 'semana')}</div>`;
   else main = `<div class="panel"><div class="panel-head"><div><h2>${esc2(monthNavLabel(bit.month))}</h2><p class="hint">Día por día: horas, casos ejecutados y meta · haz clic en un día para abrirlo</p></div></div>${dayCellsTable(a, sum.st, 'mes')}</div>`;
   loadApoyoProjects();
@@ -4355,7 +4456,7 @@ function apoyoInput(f, el){
   }
   return false;
 }
-function apoyoChange(f, el){ if(f==='apoyoPid'){ apoyoDraft.pid = el.value; render(); return true; } return apoyoInput(f, el); }
+function apoyoChange(f, el){ if(turnoChange(f, el)) return true; if(f==='apoyoPid'){ apoyoDraft.pid = el.value; render(); return true; } return apoyoInput(f, el); }
 function apoyoAdd(){
   const a = analistas.find(x => x.id===bit.analystId); if(!a) return;
   const h = Number(String(apoyoDraft.h).replace(',', '.'));

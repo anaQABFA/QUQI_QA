@@ -257,19 +257,27 @@
         const cnt = { congelado: 0, bug: 0, ambiente: 0 };
         if (w.rIni) { const hasta = w.closed && w.cierre && w.cierre < today ? w.cierre : today; w.pau.forEach((t, d) => { if (d >= w.rIni && d <= hasta) cnt[t]++; }); }
         const pausaHoy = estado === 'en_pruebas' ? (w.pau.get(today) || (E.isBizDay(today) ? '' : (lastPausa(w, today) || ''))) : '';
+        /* causas día por día (un día puede tener varias: congelado, falla de ambiente, bug, o falla de ambiente parcial que no frena el plazo) */
+        const det = E.pausasDet ? E.pausasDet(p) : null, dias = {};
+        if (det && w.rIni) det.forEach((t, d) => { if (d >= w.rIni && d <= (w.closed && w.cierre && w.cierre < today ? w.cierre : today)) dias[d] = t; });
+        const causasHoy = estado === 'en_pruebas' && det ? (det.get(today) || (E.isBizDay(today) ? [] : (det.get(lastBiz(today)) || []))).filter(t => t !== 'parcial') : (pausaHoy ? [pausaHoy] : []);
         const bugsAb = E.bugsAbiertos ? E.bugsAbiertos(p) : 0;
         /* colores: gris backlog/próximo · verde probando · amarillo congelado o falla de ambiente · azul bug abierto · rosa proyecto de avance */
         let color = 'gris';
         if (estado === 'cerrado') color = 'cerrado';
         else if (estado === 'en_pruebas') {
-          if (pausaHoy === 'bug') color = 'azul';
-          else if (pausaHoy === 'congelado' || pausaHoy === 'ambiente') color = 'amarillo';
-          else if (w.pFin && today > w.pFin && bugsAb > 0) color = 'azul';   /* llegó el día de certificar y no se certificó por bugs abiertos */
+          const cs = causasHoy.length ? causasHoy : (pausaHoy ? [pausaHoy] : []);
+          if (cs.includes('bug')) color = 'azul';
+          else if (cs.includes('ambiente')) color = 'naranja';
+          else if (cs.includes('congelado')) color = 'amarillo';
+          else if (w.pFin && today > w.pFin) color = bugsAb > 0 ? 'azul' : 'rojo';   /* llegó el día de certificar y no se certificó: por bugs abiertos (azul) o vencido sin razón (rojo) */
           else color = 'verde';
         }
-        const motivo = color === 'azul' ? (pausaHoy === 'bug' ? 'Bug stopper abierto' : 'Pasó la fecha de certificación y hay bugs abiertos') : color === 'amarillo' ? (pausaHoy === 'ambiente' ? 'Falla de ambiente (total)' : 'Congelado por prioridad') : '';
+        const CAUSA = { bug: 'bug stopper abierto', ambiente: 'falla de ambiente (total)', congelado: 'congelado por prioridad' };
+        const cz = causasHoy.length ? causasHoy : (pausaHoy ? [pausaHoy] : []);
+        const motivo = cz.length ? 'Detenido por: ' + cz.map(c => CAUSA[c]).join(' + ') : color === 'azul' ? 'Pasó la fecha de certificación y hay bugs abiertos' : color === 'rojo' ? 'Venció la fecha de certificación y no se ha certificado' : '';
         return {
-          id: p.id, nombre: p.name || '', analistaId: a ? String(a.id) : '', analista: a ? a.name : 'Sin analista', estado, color, motivo, pausa: pausaHoy, avance: false,
+          id: p.id, nombre: p.name || '', analistaId: a ? String(a.id) : '', analista: a ? a.name : 'Sin analista', estado, color, motivo, pausa: pausaHoy, causas: cz, dias, avance: false,
           recibido: w.rec || '', inicio: w.ini || '', finPlan: w.pFin || '', finPlanBase: w.pFinBase || '',
           conAusencia: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase && w.aus.size), conPausa: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase && w.pau.size),
           inicioReal: w.rIni && w.rIni <= today ? w.rIni : '', cierre: w.cierre || '', diasPausa: cnt,
@@ -281,13 +289,14 @@
       const porAn = new Map(); rows.forEach(r => { if (!r.analistaId) return; if (!porAn.has(r.analistaId)) porAn.set(r.analistaId, []); porAn.get(r.analistaId).push(r); });
       porAn.forEach((rs, aid) => {
         const enPr = rs.filter(r => r.estado === 'en_pruebas');
-        if (!enPr.length || enPr.some(r => r.color === 'verde')) return;
+        if (!enPr.length || enPr.some(r => r.color === 'verde' || r.color === 'rojo')) return;
         if (ausDe(aid).has(today)) return;
         const sig = rs.filter(r => r.estado === 'proximo' || r.estado === 'backlog').sort((x, y) => (x.inicio || '9999').localeCompare(y.inicio || '9999') || (x.recibido || '9999').localeCompare(y.recibido || '9999'))[0];
         if (sig) { sig.color = 'rosa'; sig.avance = true; sig.motivo = 'Proyecto de avance: el analista tiene detenido lo que estaba probando'; }
       });
       return rows;
     }
+    function lastBiz(d) { for (let i = 0, x = d; i < 6; i++) { x = E.addDays(x, -1); if (E.isBizDay(x)) return x; } return d; }
     function lastPausa(w, d) { for (let i = 0, x = d; i < 4; i++) { x = E.addDays(x, -1); if (E.isBizDay(x)) return w.pau.get(x) || ''; } return ''; }
     /* Tramos del tiempo real: 'activo' y cada tipo de pausa, por días de calendario (fines de semana heredan el tramo anterior). */
     function segmentos(w, hoy) {
