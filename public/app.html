@@ -173,7 +173,11 @@
   .ggroup{ margin-top:10px; } .gname{ font-weight:700; font-size:13px; margin-bottom:4px; }
   .grow{ display:flex; align-items:center; min-height:24px; } .glabel{ width:210px; flex:0 0 210px; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding-right:8px; }
   .gtrack{ position:relative; flex:1; min-width:420px; height:20px; background:var(--surface-alt); border-radius:6px; }
-  .gbar{ position:absolute; border-radius:4px; } .gbar.plan{ top:2px; height:7px; background:var(--accent-soft); border:1px solid var(--accent); box-sizing:border-box; } .gbar.real{ top:11px; height:7px; background:var(--accent); } .gbar.aus{ top:6px; height:8px; background:repeating-linear-gradient(45deg,var(--border),var(--border) 4px,transparent 4px,transparent 8px); border:1px solid var(--text-muted); box-sizing:border-box; }
+  .gbar{ position:absolute; border-radius:4px; } .gbar.plan{ top:2px; height:7px; background:var(--accent-soft); border:1px solid var(--accent); box-sizing:border-box; } .gbar.real{ top:11px; height:7px; background:var(--accent); } .cdot{ display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:middle; background:#9aa0a6; } .cdot.c-verde,.cdot.c-cerrado{ background:#2f9e44; } .cdot.c-amarillo{ background:#e8b400; } .cdot.c-azul{ background:#2f7bd9; } .cdot.c-gris{ background:#9aa0a6; } .cdot.c-rosa{ background:#e56aa6; }
+  .legend{ display:flex; flex-wrap:wrap; gap:14px; margin:6px 0 12px; font-size:12px; color:var(--text-secondary); } .badge-c{ display:inline-flex; align-items:center; font-size:12px; font-weight:600; }
+  .gbar.plan.c-gris{ background:#d5d8dc; border-color:#9aa0a6; } .gbar.plan.c-rosa{ background:#f7c7dd; border-color:#e56aa6; } .gbar.plan.ext{ background:repeating-linear-gradient(45deg,var(--accent-soft),var(--accent-soft) 3px,transparent 3px,transparent 6px); border:1px dashed var(--accent); box-sizing:border-box; }
+  .gbar.real.sg-activo{ background:#2f9e44; } .gbar.real.sg-congelado,.gbar.real.sg-ambiente{ background:#e8b400; } .gbar.real.sg-bug{ background:#2f7bd9; }
+  .gbar.aus{ top:6px; height:8px; background:repeating-linear-gradient(45deg,var(--border),var(--border) 4px,transparent 4px,transparent 8px); border:1px solid var(--text-muted); box-sizing:border-box; }
   .gtoday{ position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--critical); z-index:2; }
   .clk-ok{ background:rgba(31,157,85,0.13); color:var(--good); } .clk-ok .dot{ background:var(--good); }
   .clk-warn{ background:rgba(214,140,20,0.16); color:var(--warn-ink); } .clk-warn .dot{ background:var(--warn-ink); }
@@ -485,7 +489,7 @@
 <script src="/vendor/jszip.min.js"></script>
 <script src="/vendor/jspdf.umd.min.js"></script>
 <script src="/shim.js?v=20261112b"></script>
-<script src="/indic.js?v=20261217a"></script>
+<script src="/indic.js?v=20261218a"></script>
 <script>
 (function(){
 'use strict';
@@ -2539,8 +2543,25 @@ function ausMap(){
   });
   return m;
 }
+/* Días hábiles en que un proyecto está pausado (para el motor): congelado por prioridad, falla de ambiente total y bug stopper abierto. */
+function pausasDe(p){
+  const m = new Map(), entries = segs.filter(e => e.projectId===p.id), t = ymd(new Date());
+  if(!entries.length) return m;
+  const add = (a, b, incl, tipo) => { if(!a) return; bizList(a, b, incl).forEach(d => { if(!m.has(d) || tipo==='bug' || (tipo==='congelado' && m.get(d)==='ambiente')) m.set(d, tipo); }); };
+  const fz = freezeInfo(entries, t);
+  fz.intervals.forEach(i => add(i.desde, i.hasta, false, 'congelado'));
+  if(fz.current) add(fz.current.desde, t, true, 'congelado');
+  fz.env.total.forEach(i => { if(i.abierto) add(i.desde, t, true, 'ambiente'); else add(i.desde, i.hasta, false, 'ambiente'); });
+  entries.filter(e => e.tipo==='stopper' && e.fecha).forEach(e => {
+    if(e.estado==='resuelto'){ const fin = String(e.resueltoEn || e.fecha).slice(0,10); add(e.fecha, fin < e.fecha ? e.fecha : fin, false, 'bug'); }
+    else add(e.fecha, t, true, 'bug');
+  });
+  return m;
+}
+function bugsAbiertosDe(p){ const d = azDoc(p); return d && d.bugs && d.bugs.length ? d.bugs.filter(b => !isClosedState(b.e)).length : 0; }
 function indEngine(){
-  return QIND.make({ today: ymd(new Date()), isBizDay, bizDaysBetween, planEnd, addDays: (s,n) => ymd(addDays(parseYmd(s), n)), toYmd: toYmdLocal,
+  const pcache = new Map();
+  return QIND.make({ pausas: p => { if(!pcache.has(p.id)) pcache.set(p.id, pausasDe(p)); return pcache.get(p.id); }, bugsAbiertos: bugsAbiertosDe, today: ymd(new Date()), isBizDay, bizDaysBetween, planEnd, addDays: (s,n) => ymd(addDays(parseYmd(s), n)), toYmd: toYmdLocal,
     isClosed, closedAt, isReceived, isDesest, progressAt: entregaAt, ausencias: ausMap(),
     qaNow: p => { const qi = qaInfo(p); return qi && qi.c.valid ? qi.c.cert : null; } });
 }
@@ -2701,6 +2722,7 @@ function viewKpis(){
       <div class="clkstat"><strong>${au.ratio==null ? '—' : pc1(au.ratio)}</strong><span class="small">probados ÷ planeados${au.ratio!=null ? ' → escala ' + pc1(au.pruebas) : ''}</span></div>
       <div class="clkstat"><strong>${au.finalizadosMes} de ${au.finalizarMes}</strong><span class="small">finalizados de los que debían terminar en el mes</span></div>
       <div class="clkstat"><strong>${au.planeacion==null ? '—' : pc1(au.planeacion)}</strong><span class="small">avance ejecutado ÷ esperado</span></div>
+      ${(au.pausadosIds||[]).length ? `<div class="clkstat"><strong>${au.pausadosIds.length}</strong><span class="small">proyecto${au.pausadosIds.length===1?'':'s'} detenido${au.pausadosIds.length===1?'':'s'} todo el tiempo que le tocaba en el mes (congelamiento, bug o falla de ambiente): no se exige${au.pausadosIds.length===1?'':'n'}</span></div>` : ''}
       ${au.ausDias ? `<div class="clkstat"><strong>${au.ausDias} d</strong><span class="small">de ausencia en el mes${au.ausente ? ' (todo el mes: no se califica)' : ''}</span></div>` : ''}
     </div>
     ${det.length ? `<div class="tablewrap" style="margin-top:12px;"><table class="stack"><thead><tr><th>Proyecto</th><th class="num">Ejecutado</th><th class="num">Esperado</th><th class="num">Ejecutado ÷ esperado</th></tr></thead><tbody>${det.map(d => `<tr><td data-label="Proyecto">${escapeHtml(d.nombre)}</td><td class="num" data-label="Ejecutado">${pc1(d.ejecutado)}</td><td class="num" data-label="Esperado">${pc1(d.esperado)}</td><td class="num" data-label="Ejecutado ÷ esperado">${pc1(d.ejecutado/d.esperado)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small" style="margin-top:10px;">No hay proyectos en pruebas con avance esperado en este mes.</div>'}
@@ -2814,6 +2836,8 @@ async function ausDel(id){
   indBusy = false; render();
 }
 /* ---------- plan de trabajo ---------- */
+const COLOR_PLAN = { verde:'Probando', amarillo:'Congelado / falla de ambiente', azul:'Bug abierto', gris:'Backlog / próximo', rosa:'Proyecto de avance', cerrado:'Cerrado' };
+const SEG_LAB = { activo:'Probando', congelado:'Congelado', ambiente:'Falla de ambiente', bug:'Bug stopper abierto' };
 const ESTADO_PLAN = { en_pruebas:['En pruebas','badge-activo'], proximo:['Próximo a probar','badge-parcial'], backlog:['Backlog QA','badge-pendiente'], cerrado:['Cerrado','badge-certificado'] };
 function viewPlanQA(){
   const M = indEngine(), an = indPeople(M);
@@ -2839,24 +2863,29 @@ function viewPlanQA(){
     if(!rs.length) return '';
     const ausA = ausDocs.filter(x => String(x.userId)===a.id && x.hasta >= gFirst && x.desde <= gLast);
     const ausRow = ausA.length ? `<div class="grow"><div class="glabel">Ausencias</div><div class="gtrack">${tl}${ausA.map(x => bar(x.desde, x.hasta, 'aus', ausLabel(x.tipo) + ': ' + fmtDay(x.desde) + ' → ' + fmtDay(x.hasta))).join('')}</div></div>` : '';
-    return `<div class="ggroup"><div class="gname">${escapeHtml(a.name)}</div>${ausRow}${rs.map(r => `<div class="grow"><div class="glabel" title="${escapeHtml(r.nombre)}">${escapeHtml(r.nombre)}</div><div class="gtrack">${tl}${bar(r.inicio, r.finPlan, 'plan', 'Planeado: ' + fmtDay(r.inicio) + ' → ' + fmtDay(r.finPlan) + (r.conAusencia ? ' (incluye ausencias; sin ellas: ' + fmtDay(r.finPlanBase) + ')' : ''))}${bar(r.inicioReal, r.cierre || today, 'real', 'Real: ' + fmtDay(r.inicioReal) + ' → ' + fmtDay(r.cierre || today))}</div></div>`).join('')}</div>`;
+    return `<div class="ggroup"><div class="gname">${escapeHtml(a.name)}</div>${ausRow}${rs.map(r => `<div class="grow"><div class="glabel" title="${escapeHtml(r.nombre + (r.motivo ? ' · ' + r.motivo : ''))}"><span class="cdot c-${r.color}"></span>${escapeHtml(r.nombre)}</div><div class="gtrack">${tl}${bar(r.inicio, r.finPlanBase || r.finPlan, 'plan c-' + (r.color==='gris' || r.color==='rosa' ? r.color : 'n'), 'Estimado: ' + fmtDay(r.inicio) + ' → ' + fmtDay(r.finPlanBase || r.finPlan))}${r.finPlan && r.finPlanBase && r.finPlan > r.finPlanBase ? bar(ymd(addDays(parseYmd(r.finPlanBase), 1)), r.finPlan, 'plan ext', 'Corrido por ' + [r.conPausa ? 'congelamientos, bugs o fallas de ambiente' : '', r.conAusencia ? 'ausencias' : ''].filter(Boolean).join(' y ') + ' hasta el ' + fmtDay(r.finPlan)) : ''}${(r.segmentos && r.segmentos.length ? r.segmentos : [{desde:r.inicioReal, hasta:r.cierre || today, tipo:'activo'}]).map(sg => bar(sg.desde, sg.hasta, 'real sg-' + sg.tipo, (SEG_LAB[sg.tipo] || 'Probando') + ': ' + fmtDay(sg.desde) + ' → ' + fmtDay(sg.hasta))).join('')}</div></div>`).join('')}</div>`;
   }).join('');
-  const gantt = `<div class="panel"><div class="panel-head"><div><h2>Cronograma</h2><p class="hint">Barra clara = fechas planeadas (inicio de pruebas → fin planeado). Barra azul = lo real (desde que se recibió hasta hoy o hasta el cierre).</p></div>${indMonthNav(g0, 'ind-gmes')}</div>
-    ${grupos ? `<div class="gantt">${head}${grupos}</div>` : '<div class="empty">No hay proyectos con fechas en este rango.</div>'}</div>`;
+  const leyenda = `<div class="legend">${Object.keys(COLOR_PLAN).filter(k => k!=='cerrado').map(k => `<span class="leg"><span class="cdot c-${k}"></span>${COLOR_PLAN[k]}</span>`).join('')}</div>`;
+  const gantt = `<div class="panel"><div class="panel-head"><div><h2>Cronograma</h2><p class="hint">Barra de arriba = fechas estimadas (inicio de pruebas → fin estimado); la parte rayada es lo que se corrió por congelamientos, bugs, fallas de ambiente o ausencias. Barra de abajo = lo real, por colores.</p></div>${indMonthNav(g0, 'ind-gmes')}</div>
+    ${leyenda}${grupos ? `<div class="gantt">${head}${grupos}</div>` : '<div class="empty">No hay proyectos con fechas en este rango.</div>'}</div>`;
   /* tabla de proyectos */
   const orden = { en_pruebas:0, proximo:1, backlog:2 };
   const conFecha = abiertos.filter(r => r.estado!=='backlog' || r.inicio).sort((x,y) => (orden[x.estado]-orden[y.estado]) || (x.finPlan||'9').localeCompare(y.finPlan||'9') || x.nombre.localeCompare(y.nombre,'es'));
-  const tbl = rs => rs.map(r => { const [lab, cls] = ESTADO_PLAN[r.estado]; return `<tr><td data-label="Proyecto"><button type="button" class="namebtn" data-act="open-project" data-id="${escapeHtml(r.id)}">${escapeHtml(r.nombre)}</button></td><td data-label="Analista">${escapeHtml(r.analista)}</td><td data-label="Estado"><span class="badge ${cls}"><span class="dot"></span>${lab}</span></td>
-    <td data-label="Recibido">${r.recibido ? fmtDay(r.recibido) : '—'}</td><td data-label="Inicio pruebas">${r.inicio ? fmtDay(r.inicio) : '—'}</td><td data-label="Fin planeado">${r.finPlan ? fmtDay(r.finPlan) : '—'}${r.conAusencia ? ' <span class="small" title="Sin ausencias: ' + fmtDay(r.finPlanBase) + '">· incluye ausencias</span>' : ''}</td>
+  const colBadge = r => `<span class="badge-c c-${r.color}" title="${escapeHtml(r.motivo || '')}"><span class="cdot c-${r.color}"></span>${r.color==='cerrado' ? 'Cerrado' : (COLOR_PLAN[r.color] || '')}</span>${r.motivo ? `<div class="small">${escapeHtml(r.motivo)}</div>` : ''}`;
+  const pausaTxt = r => { const d = r.diasPausa || {}, t = []; if(d.congelado) t.push(d.congelado + ' congelado'); if(d.bug) t.push(d.bug + ' por bugs'); if(d.ambiente) t.push(d.ambiente + ' falla de ambiente'); return t.length ? t.join(' · ') : '—'; };
+  const tbl = rs => rs.map(r => `<tr><td data-label="Proyecto"><button type="button" class="namebtn" data-act="open-project" data-id="${escapeHtml(r.id)}">${escapeHtml(r.nombre)}</button></td><td data-label="Analista">${escapeHtml(r.analista)}</td><td data-label="Estado">${colBadge(r)}</td>
+    <td data-label="Inicio estimado">${r.inicio ? fmtDay(r.inicio) : '—'}</td><td data-label="Fin estimado">${r.finPlanBase || r.finPlan ? fmtDay(r.finPlanBase || r.finPlan) : '—'}</td>
+    <td data-label="Fin ajustado">${r.finPlan && r.finPlanBase && r.finPlan !== r.finPlanBase ? fmtDay(r.finPlan) + ' <span class="small">· ' + [r.conPausa ? 'pausas' : '', r.conAusencia ? 'ausencias' : ''].filter(Boolean).join(' y ') + '</span>' : '—'}</td>
+    <td data-label="Inicio real">${r.inicioReal ? fmtDay(r.inicioReal) : '—'}</td><td data-label="Días detenido">${pausaTxt(r)}</td>
     <td class="num" data-label="Estimación">${r.estDias || '—'}${r.plazo ? ' / ' + r.plazo : ''}</td><td class="num" data-label="Avance">${r.ejecutado==null ? '—' : pc1(r.ejecutado)}${r.esperado ? ' <span class="small">de ' + pc1(r.esperado) + ' esperado</span>' : ''}</td>
-    <td class="num" data-label="Atraso">${r.atraso ? `<span class="badge ans-incumple"><span class="dot"></span>${r.atraso} d</span>` : '—'}</td></tr>`; }).join('');
-  const heads = '<th>Proyecto</th><th>Analista</th><th>Estado</th><th>Recibido</th><th>Inicio pruebas</th><th>Fin planeado</th><th class="num">Estimado / plazo (días)</th><th class="num">Avance</th><th class="num">Atraso</th>';
-  const tabla = `<div class="panel"><div class="panel-head"><div><h2>Proyectos que vienen y cuándo terminan</h2><p class="hint">Los que están en pruebas, los próximos y los del backlog que ya tienen fecha. Atraso = días hábiles después del fin planeado sin cerrar.</p></div></div>
+    <td class="num" data-label="Atraso">${r.atraso ? `<span class="badge ans-incumple"><span class="dot"></span>${r.atraso} d</span>` : '—'}</td></tr>`).join('');
+  const heads = '<th>Proyecto</th><th>Analista</th><th>Estado</th><th>Inicio estimado</th><th>Fin estimado</th><th>Fin ajustado</th><th>Inicio real</th><th>Días detenido</th><th class="num">Estimado / plazo (días)</th><th class="num">Avance</th><th class="num">Atraso</th>';
+  const tabla = `<div class="panel"><div class="panel-head"><div><h2>Proyectos que vienen y cuándo terminan</h2><p class="hint">Los que están en pruebas, los próximos y los del backlog que ya tienen fecha. Fechas estimadas = las del plan; «fin ajustado» = corrido por los días en que el proyecto estuvo congelado, con bug stopper, con falla de ambiente total o con el analista ausente. Atraso = días hábiles después del fin ajustado sin cerrar.</p></div></div>
     ${conFecha.length ? `<div class="tablewrap"><table class="stack"><thead><tr>${heads}</tr></thead><tbody>${tbl(conFecha)}</tbody></table></div>` : '<div class="empty">No hay proyectos en curso.</div>'}</div>`;
   const sinFecha = abiertos.filter(r => r.estado==='backlog' && !r.inicio).sort((x,y) => x.analista.localeCompare(y.analista,'es') || x.nombre.localeCompare(y.nombre,'es'));
   const totEst = sinFecha.reduce((s,r) => s + (r.estDias||0), 0);
   const backlog = `<div class="panel"><div class="panel-head"><div><h2>Backlog QA con estimaciones</h2><p class="hint">Proyectos cargados que aún no tienen fecha de inicio. ${sinFecha.length} proyecto${sinFecha.length===1?'':'s'} · ${totEst} día${totEst===1?'':'s'} hábil${totEst===1?'':'es'} estimado${totEst===1?'':'s'}.</p></div></div>
-    ${sinFecha.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Proyecto</th><th>Analista</th><th class="num">HU</th><th class="num">Estimación (días)</th></tr></thead><tbody>${sinFecha.map(r => `<tr><td data-label="Proyecto"><button type="button" class="namebtn" data-act="open-project" data-id="${escapeHtml(r.id)}">${escapeHtml(r.nombre)}</button></td><td data-label="Analista">${escapeHtml(r.analista)}</td><td class="num" data-label="HU">${r.hus}</td><td class="num" data-label="Estimación">${r.estDias || '<span class="small">sin estimar</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay proyectos en el backlog sin fecha.</div>'}</div>`;
+    ${sinFecha.length ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Proyecto</th><th>Analista</th><th class="num">HU</th><th class="num">Estimación (días)</th></tr></thead><tbody>${sinFecha.map(r => `<tr><td data-label="Proyecto"><button type="button" class="namebtn" data-act="open-project" data-id="${escapeHtml(r.id)}">${escapeHtml(r.nombre)}</button>${r.avance ? ' <span class="badge-c c-rosa"><span class="cdot c-rosa"></span>Proyecto de avance</span>' : ''}</td><td data-label="Analista">${escapeHtml(r.analista)}</td><td class="num" data-label="HU">${r.hus}</td><td class="num" data-label="Estimación">${r.estDias || '<span class="small">sin estimar</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No hay proyectos en el backlog sin fecha.</div>'}</div>`;
   /* consolidado del mes: esfuerzo por proyecto (reemplaza la hoja Consolidado) */
   const cons = (who==='todos' ? an : an.filter(a => a.id===who)).map(a => ({ a, c: M.carga(projects, a.id, indYm) })).filter(x => x.c.rows.length);
   const consolidado = `<div class="panel"><div class="panel-head"><div><h2>Esfuerzo por proyecto · ${QIND.mesLabel(indYm)}</h2><p class="hint">Equivale a la hoja «Consolidado»: fracción del mes que cada analista dedica (plan) y dedicó (real) a cada proyecto.</p></div>${indMonthNav(indYm, 'ind-mes')}</div>

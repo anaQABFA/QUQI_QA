@@ -61,30 +61,36 @@
     const ausDeP = p => { const a = analistaDe(p); return a ? ausDe(a.id) : NOSET; };
     function ausEntre(set, a, b) { if (!set.size || !a || !b) return 0; let n = 0; set.forEach(d => { if (d >= a && d <= b && E.isBizDay(d)) n++; }); return n; }
     /* Fin planeado descontando ausencias: cuenta solo días hábiles en que el analista sí está. */
-    function finConAus(ini, plan, set) {
+    function finConAus(ini, plan, set, pau) {
       if (!ini || !(plan > 0)) return '';
-      if (!set.size) return E.planEnd(ini, plan);
+      pau = pau || NOMAP;
+      if (!set.size && !pau.size) return E.planEnd(ini, plan);
       let d = ini, n = 0, guard = 0;
-      while (guard++ < 800) { if (E.isBizDay(d) && !set.has(d)) { n++; if (n >= plan) return d; } d = E.addDays(d, 1); }
+      while (guard++ < 800) { if (E.isBizDay(d) && !set.has(d) && !pau.has(d)) { n++; if (n >= plan) return d; } d = E.addDays(d, 1); }
       return E.planEnd(ini, plan);
     }
+    /* Días hábiles en [a, b] en que el proyecto sí corre: el analista está y el proyecto no está pausado. */
+    function activos(w, a, b) { if (!a || !b || a > b) return 0; let n = 0; for (let d = a, g = 0; d <= b && g++ < 800; d = E.addDays(d, 1)) if (E.isBizDay(d) && !w.aus.has(d) && !w.pau.has(d)) n++; return n; }
 
     /* Ventanas de un proyecto (solo fechas, sin descontar congelados). */
     function ventana(p) {
       const received = E.isReceived(p), closed = E.isClosed(p);
       const ini = E.toYmd(p.testStart) || '';
       const plan = Number(p.diasPlan) > 0 ? Number(p.diasPlan) : 0;
-      const aus = ausDeP(p);
+      const aus = ausDeP(p), pau = pausasDe(p);
       const pFinBase = ini && plan ? E.planEnd(ini, plan) : '';
-      const pFin = ini && plan ? finConAus(ini, plan, aus) : '';
+      const pFin = ini && plan ? finConAus(ini, plan, aus, pau) : '';
       const rec = E.toYmd(p.recibidoEn) || '';
       let rIni = '';
       if (received) { rIni = ini || rec || E.toYmd(p.createdAt) || ''; if (ini && rec && rec > ini) rIni = rec; }
       const cierre = closed ? (E.toYmd(E.closedAt(p)) || today) : '';
       let rFin = '';
       if (rIni && rIni <= today) rFin = closed ? (cierre < rIni ? rIni : cierre) : today;
-      return { received, closed, ini, plan, pFin, pFinBase, aus, rec, rIni, rFin, cierre, est: Number(p.estDias) > 0 ? Number(p.estDias) : 0 };
+      return { received, closed, ini, plan, pFin, pFinBase, aus, pau, rec, rIni, rFin, cierre, est: Number(p.estDias) > 0 ? Number(p.estDias) : 0 };
     }
+    /* Pausas del proyecto: Map(día hábil → 'congelado' | 'ambiente' | 'bug') que la app calcula con los congelamientos, fallas de ambiente y bugs stopper. */
+    const NOMAP = new Map();
+    const pausasDe = p => (E.pausas && p && E.pausas(p)) || NOMAP;
     const overlap = (a1, a2, b1, b2) => !!a1 && !!a2 && a1 <= b2 && a2 >= b1;
 
     /* % ejecutado y % esperado de un proyecto a una fecha de corte (0..1). */
@@ -97,8 +103,7 @@
       if (!w.rIni || !w.plan) return null;
       const fin = w.closed && w.cierre && w.cierre < ref ? w.cierre : ref;
       if (fin < w.rIni) return 0;
-      const used = Math.max(0, E.bizDaysBetween(w.rIni, fin, true) - ausEntre(w.aus, w.rIni, fin));
-      return Math.min(1, used / w.plan);
+      return Math.min(1, activos(w, w.rIni, fin) / w.plan);
     }
 
     /* Proyectos (no desestimados) de un analista; analistaId null = todos. */
@@ -113,6 +118,7 @@
       return projects.filter(p => !E.isDesest(p) && sel(analistaDe(p)));
     }
 
+    const bizDaysIn = (a, b) => (a && b && a <= b) ? E.bizDaysBetween(a, b, true) : 0;
     /* Indicadores automáticos de un analista en un mes. */
     function calcMes(projects, aid, ym) {
       const R = monthRange(ym), ref = R.last < today ? R.last : today;
@@ -121,8 +127,13 @@
       let bizMes = 0; for (let d = R.first; d <= R.last; d = E.addDays(d, 1)) if (E.isBizDay(d)) bizMes++;
       const ausN = unico ? ausEntre(ausDe(aid), R.first, R.last) : 0, ausente = unico && bizMes > 0 && ausN >= bizMes;
       /* planeados: la ventana planeada toca el mes; probados: la ventana real toca el mes (cerrados antes del mes no cuentan) */
-      const planeados = mine.filter(x => overlap(x.w.ini, x.w.pFin, R.first, R.last));
-      const probados = R.first > today ? [] : mine.filter(x => x.w.rIni && x.w.rIni <= ref && (!x.w.closed || x.w.cierre >= R.first));
+      const planeadosBrutos = mine.filter(x => overlap(x.w.ini, x.w.pFin, R.first, R.last));
+      /* un proyecto pausado (congelado, falla de ambiente o bug stopper) todo el tiempo que le tocaba en el mes no se le exige */
+      const enPausa = x => x.w.pau.size > 0 && activos(x.w, x.w.ini > R.first ? x.w.ini : R.first, x.w.pFin < R.last ? x.w.pFin : R.last) === 0;
+      const planeados = planeadosBrutos.filter(x => !enPausa(x));
+      const probadosBrutos = R.first > today ? [] : mine.filter(x => x.w.rIni && x.w.rIni <= ref && (!x.w.closed || x.w.cierre >= R.first));
+      const probados = probadosBrutos.filter(x => !(x.w.pau.size > 0 && activos(x.w, x.w.rIni > R.first ? x.w.rIni : R.first, x.w.closed && x.w.cierre < ref ? x.w.cierre : ref) === 0 && bizDaysIn(x.w.rIni > R.first ? x.w.rIni : R.first, ref) > 0));
+      const pausadosIds = planeadosBrutos.filter(enPausa).map(x => x.p.id);
       const ratio = !ausente && planeados.length ? probados.length / planeados.length : null;
       const finPlan = mine.filter(x => x.w.pFin && x.w.pFin >= R.first && x.w.pFin <= R.last);
       const finOk = finPlan.filter(x => x.w.closed && x.w.cierre && x.w.cierre <= R.last);
@@ -137,7 +148,7 @@
       });
       const planeacion = !ausente && n && sumX > 0 ? sumE / sumX : null;
       return {
-        ym, planeados: planeados.length, planeadosIds: planeados.map(x => x.p.id), probados: probados.length, probadosIds: probados.map(x => x.p.id), ratio,
+        ym, pausadosIds, planeados: planeados.length, planeadosIds: planeados.map(x => x.p.id), probados: probados.length, probadosIds: probados.map(x => x.p.id), ratio,
         finalizarMes: finPlan.length, finalizadosMes: finOk.length,
         pruebas: ratio == null ? null : escala(ratio),
         planeacion, planeacionN: n, detalle: det,
@@ -212,12 +223,12 @@
       const aus = (aid != null && !Array.isArray(aid) && typeof aid !== 'object') ? ausDe(aid) : NOSET;
       days.forEach(d => {
         if (aus.has(d)) { diasAus++; if (d <= today) diasReal++; return; }
-        const ap = mine.filter(x => x.w.ini && x.w.pFin && x.w.ini <= d && d <= x.w.pFin);
+        const ap = mine.filter(x => x.w.ini && x.w.pFin && x.w.ini <= d && d <= x.w.pFin && !x.w.pau.has(d));
         ap.forEach(x => plan.set(x.p.id, (plan.get(x.p.id) || 0) + 1 / ap.length));
         if (ap.length) totPlan++;
         if (d <= today) {
           diasReal++;
-          const ar = mine.filter(x => x.w.rIni && x.w.rFin && x.w.rIni <= d && d <= x.w.rFin);
+          const ar = mine.filter(x => x.w.rIni && x.w.rFin && x.w.rIni <= d && d <= x.w.rFin && !x.w.pau.has(d));
           ar.forEach(x => real.set(x.p.id, (real.get(x.p.id) || 0) + 1 / ar.length));
           if (ar.length) totReal++;
         }
@@ -233,7 +244,7 @@
     /* Plan de trabajo: una fila por proyecto no cerrado ni desestimado (y los cerrados en el rango pedido). */
     function plan(projects, opts) {
       opts = opts || {};
-      return projects.filter(p => !E.isDesest(p)).map(p => {
+      const rows = projects.filter(p => !E.isDesest(p)).map(p => {
         const w = ventana(p), a = analistaDe(p);
         let estado = 'backlog';
         if (w.closed) estado = 'cerrado'; else if (w.received) estado = (w.rIni && w.rIni > today) ? 'proximo' : 'en_pruebas';
@@ -242,12 +253,51 @@
         const refEsp = w.closed ? (w.cierre || today) : today;
         const esp = esperadoA(w, refEsp);
         const eje = w.received || w.closed ? ejecutadoA(p, w, w.closed && w.cierre && w.cierre < today ? w.cierre : today) : null;
+        /* días pausados desde que empezó la prueba real hasta hoy o el cierre */
+        const cnt = { congelado: 0, bug: 0, ambiente: 0 };
+        if (w.rIni) { const hasta = w.closed && w.cierre && w.cierre < today ? w.cierre : today; w.pau.forEach((t, d) => { if (d >= w.rIni && d <= hasta) cnt[t]++; }); }
+        const pausaHoy = estado === 'en_pruebas' ? (w.pau.get(today) || (E.isBizDay(today) ? '' : (lastPausa(w, today) || ''))) : '';
+        const bugsAb = E.bugsAbiertos ? E.bugsAbiertos(p) : 0;
+        /* colores: gris backlog/próximo · verde probando · amarillo congelado o falla de ambiente · azul bug abierto · rosa proyecto de avance */
+        let color = 'gris';
+        if (estado === 'cerrado') color = 'cerrado';
+        else if (estado === 'en_pruebas') {
+          if (pausaHoy === 'bug') color = 'azul';
+          else if (pausaHoy === 'congelado' || pausaHoy === 'ambiente') color = 'amarillo';
+          else if (w.pFin && today > w.pFin && bugsAb > 0) color = 'azul';   /* llegó el día de certificar y no se certificó por bugs abiertos */
+          else color = 'verde';
+        }
+        const motivo = color === 'azul' ? (pausaHoy === 'bug' ? 'Bug stopper abierto' : 'Pasó la fecha de certificación y hay bugs abiertos') : color === 'amarillo' ? (pausaHoy === 'ambiente' ? 'Falla de ambiente (total)' : 'Congelado por prioridad') : '';
         return {
-          id: p.id, nombre: p.name || '', analistaId: a ? String(a.id) : '', analista: a ? a.name : 'Sin analista', estado,
-          recibido: w.rec || '', inicio: w.ini || '', finPlan: w.pFin || '', finPlanBase: w.pFinBase || '', conAusencia: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase), inicioReal: w.rIni && w.rIni <= today ? w.rIni : '', cierre: w.cierre || '',
-          estDias: w.est, plazo: w.plan, ejecutado: eje, esperado: esp, atraso, hus: (p.historias || []).length
+          id: p.id, nombre: p.name || '', analistaId: a ? String(a.id) : '', analista: a ? a.name : 'Sin analista', estado, color, motivo, pausa: pausaHoy, avance: false,
+          recibido: w.rec || '', inicio: w.ini || '', finPlan: w.pFin || '', finPlanBase: w.pFinBase || '',
+          conAusencia: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase && w.aus.size), conPausa: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase && w.pau.size),
+          inicioReal: w.rIni && w.rIni <= today ? w.rIni : '', cierre: w.cierre || '', diasPausa: cnt,
+          segmentos: w.rIni && w.rIni <= today ? segmentos(w, today) : [],
+          estDias: w.est, plazo: w.plan, ejecutado: eje, esperado: esp, atraso, hus: (p.historias || []).length, bugsAbiertos: bugsAb
         };
       });
+      /* Proyecto de avance (rosa): si un analista tiene todo lo que está en pruebas detenido, adelanta el próximo para que no quede vacío. */
+      const porAn = new Map(); rows.forEach(r => { if (!r.analistaId) return; if (!porAn.has(r.analistaId)) porAn.set(r.analistaId, []); porAn.get(r.analistaId).push(r); });
+      porAn.forEach((rs, aid) => {
+        const enPr = rs.filter(r => r.estado === 'en_pruebas');
+        if (!enPr.length || enPr.some(r => r.color === 'verde')) return;
+        if (ausDe(aid).has(today)) return;
+        const sig = rs.filter(r => r.estado === 'proximo' || r.estado === 'backlog').sort((x, y) => (x.inicio || '9999').localeCompare(y.inicio || '9999') || (x.recibido || '9999').localeCompare(y.recibido || '9999'))[0];
+        if (sig) { sig.color = 'rosa'; sig.avance = true; sig.motivo = 'Proyecto de avance: el analista tiene detenido lo que estaba probando'; }
+      });
+      return rows;
+    }
+    function lastPausa(w, d) { for (let i = 0, x = d; i < 4; i++) { x = E.addDays(x, -1); if (E.isBizDay(x)) return w.pau.get(x) || ''; } return ''; }
+    /* Tramos del tiempo real: 'activo' y cada tipo de pausa, por días de calendario (fines de semana heredan el tramo anterior). */
+    function segmentos(w, hoy) {
+      const fin = w.closed && w.cierre && w.cierre < hoy ? w.cierre : hoy, out = [];
+      let cur = null, prev = 'activo';
+      for (let d = w.rIni, g = 0; d <= fin && g++ < 800; d = E.addDays(d, 1)) {
+        const t = E.isBizDay(d) ? (w.pau.get(d) || 'activo') : prev; prev = t;
+        if (cur && cur.tipo === t) cur.hasta = d; else { cur = { desde: d, hasta: d, tipo: t }; out.push(cur); }
+      }
+      return out;
     }
 
     /* Ponderado de la coordinadora: los 3 indicadores del equipo de QA (pesos 40/20/35 llevados a 100%) más dos aportes que se suman:
