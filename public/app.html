@@ -1768,7 +1768,7 @@ let pruForm = null, azFilt = {}, tpForm = null;
 let azNS = null, azInfo = null, azBugs = new Map(), azForm = null, azBusy = new Set(), azMsg = {};
 
 let dbNS = null, sampleNS = null, dbAvailable = false, sampleAvailable = false;
-const local = { projects:new Map(), analistas:new Map(), bitacora:new Map(), config:new Map(), seguimiento:new Map(), amb_hojas:new Map(), amb_hist:new Map(), comentarios:new Map(), archivos:new Map(), archivos_data:new Map(), indicadores:new Map(), ausencias:new Map(), errores_qa:new Map() };
+const local = { projects:new Map(), analistas:new Map(), bitacora:new Map(), config:new Map(), seguimiento:new Map(), amb_hojas:new Map(), amb_hist:new Map(), comentarios:new Map(), archivos:new Map(), archivos_data:new Map(), indicadores:new Map(), ausencias:new Map(), errores_qa:new Map(), bit_excusas:new Map() };
 let pendingRender = false;
 function newSegForm(tipo, fecha){ return { tipo:tipo||'stopper', fecha:fecha||ymd(new Date()), hu:'', crit:'', bugId:'', texto:'', nuevoTexto:'', codigo:'', desc:'', peso:'', criterios:'', pendiente:true, prio:'', prioNombre:'', ambiente:'', hIni:'', hFin:'', issue:'', casosDis:'', casosOk:'', aspectos:CQ_ASPECTOS, planId:'', suiteId:'', planUrl:'', appAmb:'', bancaUrl:'', iterApp:'', iterBanca:'', bDef:'', bMej:'', bPro:'', bAmb:'', bUx:'', bFun:'', resultado:'' }; }
 let seg = newSegForm();
@@ -1798,6 +1798,7 @@ function ingest(col, list){
       bit.analystId = pick ? pick.id : null;
     }
   } else if(col==='bitacora'){
+    bitLoaded = true;
     const seen = new Set();
     list.forEach(d => {
       seen.add(d.id);
@@ -1823,7 +1824,10 @@ function ingest(col, list){
     comentarios = list.map(d => JSON.parse(JSON.stringify(d)));
   } else if(col==='indicadores'){
     indDocs = new Map(list.map(d => [d.id, JSON.parse(JSON.stringify(d))]));
+  } else if(col==='bit_excusas'){
+    excDocs = list.map(d => JSON.parse(JSON.stringify(d)));
   } else if(col==='ausencias'){
+    ausLoaded = true;
     ausDocs = list.map(d => JSON.parse(JSON.stringify(d)));
   } else if(col==='errores_qa'){
     errDocs = list.map(d => JSON.parse(JSON.stringify(d)));
@@ -2253,8 +2257,9 @@ ${text}
 
 /* ================= render base ================= */
 function renderTabs(){
+  const bq = bitPendDias().length > 0;
   $('#tabs').innerHTML = tabsForRole().map(([id,label]) =>
-    `<button class="tab ${currentView===id?'active':''}" data-act="tab" data-tab="${id}" type="button">${label}${id==='ambientes' && ambOpenCount() ? ' (' + ambOpenCount() + ' ⚠)' : ''}</button>`).join('');
+    `<button class="tab ${currentView===id?'active':''}" data-act="tab" data-tab="${id}" type="button" ${bq && id!=='bitacora' ? 'disabled aria-disabled="true" title="Completa tu bitácora pendiente para desbloquear" style="opacity:.45;cursor:not-allowed;"' : ''}>${label}${id==='ambientes' && ambOpenCount() ? ' (' + ambOpenCount() + ' ⚠)' : ''}</button>`).join('');
 }
 function renderStatusBanner(){
   const el = $('#statusBanner');
@@ -2273,6 +2278,12 @@ function render(){
   pendingRender = false;
   if(currentView==='cerrados'){ currentView = 'proyectos'; projTab = 'cerrados'; }   /* «Cerrados» ahora es una subpestaña de Proyectos */
   if(!tabAllowed(currentView)){ currentView = defaultView(); selectedProjectId = null; fullSegId = null; }
+  const bloq = bitPendDias();
+  if(bloq.length){   /* bitácora pendiente de días ya cerrados: solo se puede usar la bitácora */
+    const mine = bitOwnAnalyst();
+    currentView = 'bitacora'; selectedProjectId = null; fullSegId = null;
+    if(mine){ bit.analystId = mine.id; bit.open = true; if(bloq.indexOf(bit.date) < 0){ bit.date = bloq[0]; bit.month = bit.date.slice(0,7); bit.view = 'dia'; } }
+  }
   renderTabs();
   const app = $('#app');
   const ae = document.activeElement;
@@ -2552,6 +2563,7 @@ function indCfg(){ const d = indDocs.get('config') || {}; return { coord: d.coor
 const AUS_TIPOS = [['vacaciones','Vacaciones'],['dia_familia','Día de familia'],['permiso','Permiso'],['incapacidad','Incapacidad'],['licencia','Licencia'],['otro','Otro']];
 const ausLabel = t => (AUS_TIPOS.find(x => x[0]===t) || [0,'Otro'])[1];
 let ausDocs = [], ausForm = null, errDocs = [], errForm = null;
+let excDocs = [], bitCfg = null, bitLoaded = false, ausLoaded = false;
 /* userId → días hábiles de ausencia */
 function ausMap(){
   const m = new Map();
@@ -4256,11 +4268,11 @@ function bitAnalystHtml(a, teamViewer){
   const view = bit.view, sum = analystSummaryHtml(a, view);
   const chips = teamViewer ? `<div class="panel tight"><div class="flexrow" style="justify-content:space-between;"><div class="flexrow"><button class="btn btn-sm" data-act="bit-team" type="button">← Equipo</button><span role="tablist" aria-label="Analistas" class="flexrow">${analistas.map(x => `<button type="button" class="tab ${x.id===a.id?'active':''}" data-act="bit-analyst" data-id="${esc2(x.id)}">${esc2(x.name)}</button>`).join('')}</span></div>${addAnalystForm()}</div>${bitAdminBox(a)}</div>` : '';
   let main;
-  if(view==='dia') main = `<div class="panel">${dayViewHtml(a)}${apoyoDayHtml(a)}${turnosDayHtml(a)}${casosDayHtml(a)}${creadosDayHtml(a)}</div>`;
+  if(view==='dia') main = `<div class="panel">${bitExcusaHtml(a)}${dayViewHtml(a)}${apoyoDayHtml(a)}${turnosDayHtml(a)}${casosDayHtml(a)}${creadosDayHtml(a)}</div>`;
   else if(view==='semana') main = `<div class="panel">${weekViewHtml(a)}${dayCellsTable(a, sum.st, 'semana')}</div>`;
   else main = `<div class="panel"><div class="panel-head"><div><h2>${esc2(monthNavLabel(bit.month))}</h2><p class="hint">Día por día: horas, casos ejecutados y meta · haz clic en un día para abrirlo</p></div></div>${dayCellsTable(a, sum.st, 'mes')}</div>`;
   loadApoyoProjects();
-  return `${chips}${sum.html}${actividadHtml(a, view)}
+  return `${bitBloqueoHtml(a)}${chips}${sum.html}${actividadHtml(a, view)}
     <div class="two-col"><div class="panel">${calendarHtml(a)}</div>
       <div><div class="panel tight" style="margin-bottom:14px;">${bitSegHtml('bit-view', view)}</div>${main}</div></div>
     ${analystProjectsHtml(a)}`;
@@ -4270,13 +4282,55 @@ function addAnalystForm(){
   if(window.__me) return isAdmin() ? `<a href="/admin.html" class="small" style="color:var(--accent-strong);font-weight:600;">+ Crear analista (Administración)</a>` : '';
   return `<div class="flexrow"><input type="text" id="newAnalyst" data-f="newAnalyst" placeholder="Nombre del analista" value="${esc2(bit.newName)}" style="max-width:240px;" aria-label="Nombre del nuevo analista" /><button class="btn btn-sm btn-primary" data-act="bit-add-analyst" type="button">+ Agregar analista</button></div>`;
 }
+/* ---- bitácora pendiente: aviso y bloqueo ---- */
+function bitOwnAnalyst(){ const m = ME(); return m ? analistas.find(x => x.userId!=null && Number(x.userId)===Number(m.id)) || null : null; }
+function bitMinHoras(){ return bitCfg && bitCfg.minHoras ? bitCfg.minHoras : 6; }
+function horasReg(day){ return day ? daySummary(day).registrado : 0; }
+function bitDiaExcusado(uid, f){ return excDocs.some(e => e.id === uid + '_' + f); }
+/* Días hábiles ya cerrados (anteriores a hoy), desde el día en que se activó el aviso, sin bitácora completa, sin ausencia ni excusa. Solo aplica al analista. */
+function bitPendDias(){
+  if(!window.__me || ROLE()!=='analista' || !bitCfg || !bitCfg.bloqueo || !bitCfg.desde || !bitLoaded || !ausLoaded) return [];
+  const m = ME(), a = bitOwnAnalyst(); if(!a) return [];
+  const hoy = ymd(new Date()), aus = ausMap().get(String(m.id)) || new Set(), min = bitMinHoras(), out = [];
+  let d = bitCfg.desde, guard = 0;
+  while(d < hoy && guard++ < 400){
+    if(isBizDay(d) && !aus.has(d) && !bitDiaExcusado(m.id, d) && horasReg(getDay(a.id, d)) < min) out.push(d);
+    d = ymd(addDays(parseYmd(d), 1));
+  }
+  return out;
+}
+function bitBloqueoHtml(a){
+  const pend = bitPendDias(); if(!pend.length || !bitOwnAnalyst() || bitOwnAnalyst().id!==a.id) return '';
+  const min = bitMinHoras(), chips = pend.map(d => `<button type="button" class="btn btn-sm ${d===bit.date?'btn-pri':''}" data-act="bit-day" data-date="${d}">${esc2(cap(fmtYmd(d, {weekday:'long', day:'numeric', month:'long'})))} · ${h1(horasReg(getDay(a.id, d)))}</button>`).join(' ');
+  return `<div class="banner banner-warn" style="margin-bottom:14px;align-items:flex-start;"><span>🔒</span><div><strong>La aplicación está bloqueada hasta que completes tu bitácora.</strong>
+    <div class="small" style="margin:4px 0 8px;">Tienes ${pend.length} día${pend.length===1?'':'s'} pendiente${pend.length===1?'':'s'}: registra al menos ${esc2(String(min).replace('.', ','))} h en cada uno (probando, bloqueado, reunión, gestión o cita). Si estabas ausente o hubo un inconveniente, pídele a la coordinación de QA que excuse el día.</div>
+    <div class="flexrow" style="flex-wrap:wrap;gap:6px;">${chips}</div></div></div>`;
+}
+/* Administrador: excusar un día incompleto de un analista (no se bloquea ni se avisa por ese día). */
+function bitExcusaHtml(a){
+  if(!window.__me || !isAdmin() || !a.userId || bit.view!=='dia') return '';
+  const f = bit.date, hoy = ymd(new Date()); if(f > hoy || !isBizDay(f)) return '';
+  const ex = bitDiaExcusado(a.userId, f), h = horasReg(getDay(a.id, f)), min = bitMinHoras();
+  if(ex) return `<div class="banner banner-info" style="margin-bottom:12px;"><span>✔️</span><span>Día excusado: no se le exige la bitácora de este día. <button class="btn btn-sm" type="button" data-act="bit-excusa-del">Quitar excusa</button></span></div>`;
+  if(h >= min) return '';
+  return `<div class="banner banner-info" style="margin-bottom:12px;"><span>ℹ️</span><span>Bitácora incompleta (${h1(h)} de ${esc2(String(min).replace('.', ','))} h).${f < hoy ? ' Si el analista estaba ausente o hubo un inconveniente, puedes excusar el día para que no se le bloquee.' : ''} <button class="btn btn-sm" type="button" data-act="bit-excusa">Excusar este día</button></span></div>`;
+}
+function bitAvisoAdminHtml(){
+  if(!window.__me || !isAdmin() || !bitCfg || !bitCfg.estado) return '';
+  const sc = bitCfg.sinCorreo || [], m = [];
+  if(!bitCfg.avisos) m.push('Los avisos por correo están desactivados (BITACORA_AVISOS=off).');
+  else if(!bitCfg.correoOk) m.push('El envío de correo no está configurado en el servidor: los avisos de las 5 pm no saldrán.');
+  if(bitCfg.avisos && sc.length) m.push('Sin correo registrado (no reciben avisos): ' + sc.join(', ') + '. Agrégalo en Administración → Usuarios → Correo.');
+  if(!bitCfg.bloqueo) m.push('El bloqueo está desactivado (BITACORA_BLOQUEO=off).');
+  return m.length ? `<div class="banner banner-warn" style="margin-bottom:14px;"><span>⚠️</span><span>${m.map(esc2).join(' ')}</span></div>` : '';
+}
 function viewBitacora(){
   const web = !!window.__me, teamViewer = !web || ROLE()==='admin' || ROLE()==='pmo';
   if(!analistas.length){
     return `<div class="panel"><div class="panel-head"><div><h2>Bitácora diaria</h2><p class="hint">Cada analista de QA registra su jornada hora por hora: si pudo probar o estuvo bloqueado, y los bugs que reportó.</p></div></div>
       <div class="empty" style="text-align:left;">${web ? (isAdmin() ? 'Aún no hay analistas. Crea los usuarios con perfil <strong>Analista QA</strong> en Administración y aparecen aquí.' : 'Aún no hay analistas.') : 'Aún no hay analistas. Agrega el primero para empezar' + (whoName()!=='Sin nombre' ? ` (por ejemplo, <strong>${esc2(whoName())}</strong>)` : '') + '.'}</div>${!web ? addAnalystForm() : (isAdmin() ? addAnalystForm() : '')}</div>`;
   }
-  if(teamViewer && !bit.open) return bitTeamHtml();
+  if(teamViewer && !bit.open) return bitAvisoAdminHtml() + bitTeamHtml();
   const a = analistas.find(x => x.id===bit.analystId) || analistas[0];
   return bitAnalystHtml(a, teamViewer);
 }
@@ -4285,6 +4339,8 @@ function viewBitacora(){
 function bitClick(act, el){
   if(apoyoClick(act, el)) return true;
   switch(act){
+    case 'bit-excusa': { const a = analistas.find(x => x.id===bit.analystId); if(a && a.userId){ stSet('bit_excusas', a.userId + '_' + bit.date, {userId:Number(a.userId), fecha:bit.date, por:whoName(), ts:new Date().toISOString()}).then(() => { toast('Día excusado'); softRender(); }).catch(e => toast('No se pudo excusar: ' + (e && e.message || e))); } return true; }
+    case 'bit-excusa-del': { const a = analistas.find(x => x.id===bit.analystId); if(a && a.userId){ stDel('bit_excusas', a.userId + '_' + bit.date).then(() => { toast('Excusa retirada'); softRender(); }).catch(e => toast('No se pudo quitar: ' + (e && e.message || e))); } return true; }
     case 'bit-open-analyst': bit.analystId = el.dataset.id; lsSet('qacert_analyst', bit.analystId); bit.open = true; bit.bugForm = null; bitEdit = null; render(); window.scrollTo(0, 0); return true;
     case 'bit-analyst': bit.analystId = el.dataset.id; lsSet('qacert_analyst', bit.analystId); bit.open = true; bit.bugForm = null; bitEdit = null; render(); return true;
     case 'bit-team': bit.open = false; bitEdit = null; render(); window.scrollTo(0, 0); return true;
@@ -6673,6 +6729,7 @@ function onClick(e){
   const now = new Date().toISOString();
   switch(act){
     case 'tab':
+      if(bitPendDias().length && el.dataset.tab!=='bitacora'){ toast('Completa tu bitácora pendiente para desbloquear la aplicación.'); break; }
       currentView = el.dataset.tab; critForm = null; qaEdit = null; selectedProjectId = null; fullSegId = null; fullSegFilter = ''; mode = null; work = null; certDraft = null; delConfirm = null; segDel = null; segEdit = null; resumeForm = null;
       if(currentView==='azure') ansDraft = null;
       render(); break;
@@ -6956,6 +7013,7 @@ async function boot(){
   /* Cargue de proyectos en QA: solo el administrador y solo con servidor */
   try{ cargueNS = (window.__me && window.claude && window.claude.use && ROLE()==='admin') ? await window.claude.use('cargue') : null; }catch(e){ cargueNS = null; }
   await loadRoster();
+  if(window.__me && (ROLE()==='analista' || ROLE()==='admin')){ try{ const rc = await fetch('/api/bitacora/config', {credentials:'same-origin'}); if(rc.ok) bitCfg = await rc.json(); }catch(e){} }
   currentView = defaultView();
 
   const who = $('#whoInput');
@@ -6993,7 +7051,7 @@ async function boot(){
     sub('amb_hist', dbNS.collection('amb_hist').orderBy('fecha','desc').limit(1000));
     sub('comentarios', dbNS.collection('comentarios').orderBy('ts','asc').limit(3000));
     sub('archivos', dbNS.collection('archivos').limit(1000));
-    if(ROLE()!=='po' && ROLE()!=='ambientes' && ROLE()!=='ambientes_dev'){ sub('indicadores', dbNS.collection('indicadores').limit(60)); sub('ausencias', dbNS.collection('ausencias').limit(500)); sub('errores_qa', dbNS.collection('errores_qa').limit(1000)); }
+    if(ROLE()!=='po' && ROLE()!=='ambientes' && ROLE()!=='ambientes_dev'){ sub('indicadores', dbNS.collection('indicadores').limit(60)); sub('ausencias', dbNS.collection('ausencias').limit(500)); sub('bit_excusas', dbNS.collection('bit_excusas').limit(500)); sub('errores_qa', dbNS.collection('errores_qa').limit(1000)); }
     if(azNS || ROLE()==='po') sub('azure_bugs', dbNS.collection('azure_bugs').limit(400));
   }
 }

@@ -8,6 +8,7 @@ const store = require('./lib/store');
 const ai = require('./lib/ai');
 const azure = require('./lib/azure');
 const ambientes = require('./lib/ambientes');
+const bitAviso = require('./lib/bitacora_aviso');
 const cargue = require('./lib/cargue');
 const perm = require('./lib/perm');
 const apikeys = require('./lib/apikeys');
@@ -127,7 +128,9 @@ app.use('/api/ambientes-cola', wrap(async (req, res, next) => {
   if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').json({ error: 'Usa POST.' });
   next();
 }));
-app.post('/api/ambientes-cola/pendientes', wrap(async (req, res) => res.json({ mensajes: await ambientes.colaPendientes() })));
+app.post('/api/ambientes-cola/pendientes', wrap(async (req, res) => { bitAviso.disparar(); res.json({ mensajes: await ambientes.colaPendientes() }); }));
+/* Disparo externo de los avisos de bitácora (si el correo va por «push», un cron gratuito puede llamar aquí con la misma clave). */
+app.post('/api/ambientes-cola/bitacora', wrap(async (req, res) => res.json(await bitAviso.tick())));
 app.post('/api/ambientes-cola/confirmar', wrap(async (req, res) => res.json(await ambientes.colaConfirmar(req.body && req.body.ids))));
 
 /* ---------- puerta de acceso ---------- */
@@ -252,6 +255,16 @@ app.get('/api/stream', wrap(async (req, res) => {
   clients.set(res, ctx);
   const hb = setInterval(() => { try { res.write(': hb\n\n'); } catch (e) {} }, 20000);
   req.on('close', () => { clearInterval(hb); clients.delete(res); });
+}));
+/* Reglas de la bitácora (día desde el que se exige, horas mínimas, bloqueo). El navegador calcula con ellas los días pendientes del analista. */
+app.get('/api/bitacora/config', wrap(async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const c = await bitAviso.config(), out = Object.assign({}, c, { hoy: bitAviso.enColombia().ymd });
+  if (req.user.role === 'admin') {
+    out.estado = bitAviso.info(); out.correoOk = ambientes.status().correo;
+    out.sinCorreo = (await db.q("SELECT name FROM users WHERE role='analista' AND active AND (email IS NULL OR email='') ORDER BY name")).rows.map(r => r.name);
+  }
+  res.json(out);
 }));
 /* azure_bugs solo se lee desde el navegador; únicamente el servidor lo escribe (al sincronizar con Azure DevOps). */
 const colOk = (req, res, next) => {
@@ -473,7 +486,9 @@ app.post('/api/ai/test', adminOnly, wrap(async (req, res) => {
 }));
 
 /* ---------- administración ---------- */
-const USER_COLS = 'id, username, name, role, must_change, active, created_at, last_login';
+const USER_COLS = 'id, username, name, role, email, must_change, active, created_at, last_login';
+const MAIL_RE = /^[^@\s]+@bancofinandina\.com$/i;
+const cleanMail = v => { const e = String(v == null ? '' : v).trim().toLowerCase(); return e === '' ? '' : (MAIL_RE.test(e) ? e : null); };
 app.get('/api/indicadores/historico', adminOnly, (req, res) => res.sendFile(path.join(__dirname, 'lib/indicadores_historico.json')));
 app.get('/api/admin/users', adminOnly, wrap(async (req, res) => res.json((await db.q(`SELECT ${USER_COLS} FROM users ORDER BY username`)).rows)));
 app.post('/api/admin/users', adminOnly, wrap(async (req, res) => {
@@ -482,8 +497,9 @@ app.post('/api/admin/users', adminOnly, wrap(async (req, res) => {
   if (!name) return res.status(400).json({ error: 'Escribe el nombre completo.' });
   const bad = auth.passwordProblem(b.password); if (bad) return res.status(400).json({ error: bad });
   const role = perm.ROLES.includes(b.role) ? b.role : 'analista';
+  const email = cleanMail(b.email); if (email === null) return res.status(400).json({ error: 'El correo debe ser una dirección @bancofinandina.com.' });
   let nu;
-  try { nu = (await db.q('INSERT INTO users(username,name,role,pass_hash,must_change) VALUES ($1,$2,$3,$4,true) RETURNING id', [username, name, role, auth.hashPassword(b.password)])).rows[0]; }
+  try { nu = (await db.q('INSERT INTO users(username,name,role,pass_hash,must_change,email) VALUES ($1,$2,$3,$4,true,$5) RETURNING id', [username, name, role, auth.hashPassword(b.password), email || null])).rows[0]; }
   catch (e) { if (e.code === '23505') return res.status(409).json({ error: 'Ese usuario ya existe.' }); throw e; }
   if (role === 'analista') await ensureAnalyst({ id: nu.id, name, role }, b.analistaId);
   res.json({ ok: true });
@@ -501,6 +517,7 @@ app.patch('/api/admin/users/:id', adminOnly, wrap(async (req, res) => {
   if (typeof b.name === 'string' && b.name.trim()) add('name', b.name.trim());
   if (perm.ROLES.includes(b.role)) { add('role', b.role); sets.push('pv=pv+1'); }
   if (typeof b.active === 'boolean') { add('active', b.active); sets.push('pv=pv+1'); }
+  if (b.email !== undefined) { const em = cleanMail(b.email); if (em === null) return res.status(400).json({ error: 'El correo debe ser una dirección @bancofinandina.com.' }); add('email', em || null); }
   if (b.password) {
     const bad = auth.passwordProblem(b.password); if (bad) return res.status(400).json({ error: bad });
     add('pass_hash', auth.hashPassword(b.password)); add('must_change', true); sets.push('pv=pv+1');
@@ -619,5 +636,5 @@ app.use((req, res) => res.status(404).type('text').send('No encontrado'));
   for (const u of (await db.q("SELECT id, name, role FROM users WHERE role='analista' AND active")).rows) { try { await ensureAnalyst(u); } catch (e) { console.error('Ficha de bitácora de ' + u.name + ': ' + e.message); } }
   const port = process.env.PORT || 3000;
   await cargue.init();
-  app.listen(port, () => { azure.startScheduler(broadcast, analystsList); ambientes.startScheduler(broadcast); console.log('QUQI_QA escuchando en el puerto ' + port + (ai.enabled() ? ' · IA: Gemini (' + ai.MODEL + ')' : ' · IA desactivada (falta GEMINI_API_KEY)') + (azure.enabled() ? ' · Azure DevOps: ' + azure.org() + ' (sync cada ' + azure.syncMinutes() + ' min)' : ' · Azure DevOps desactivado')); });
+  app.listen(port, () => { azure.startScheduler(broadcast, analystsList); ambientes.startScheduler(broadcast); bitAviso.startScheduler(); console.log('QUQI_QA escuchando en el puerto ' + port + (ai.enabled() ? ' · IA: Gemini (' + ai.MODEL + ')' : ' · IA desactivada (falta GEMINI_API_KEY)') + (azure.enabled() ? ' · Azure DevOps: ' + azure.org() + ' (sync cada ' + azure.syncMinutes() + ' min)' : ' · Azure DevOps desactivado')); });
 })().catch(e => { console.error('No se pudo iniciar:', e.message); process.exit(1); });

@@ -26,11 +26,12 @@
 
   <section class="card"><h2>Usuarios</h2>
     <p class="small" style="margin:0">Cada analista entra con su usuario y contraseña. Al crear o restablecer una clave, la persona debe cambiarla en su primer ingreso. <b>Perfiles:</b> Administrador (todo) · PMO (ve todo, sin editar) · PMO líder (solo sus proyectos, sin editar ni bitácora) · Analista QA (sus proyectos, edita; no crea ni borra proyectos) · PO (ve el avance de sus proyectos, comenta y reporta fallas de ambientes) · Ambientes (solo gestiona los ambientes de QA: marca si fallan o no y consulta el histórico) · Ambientes DEV (lo mismo, pero solo para los ambientes de DEV). Los proyectos se asignan al crearlos (o después, en el detalle del proyecto).</p>
-    <div class="tbl"><table><thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody id="users"></tbody></table></div>
+    <div class="tbl"><table><thead><tr><th>Usuario</th><th>Nombre</th><th>Correo</th><th>Rol</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody id="users"></tbody></table></div>
     <h3 style="font-size:14px;margin-top:20px">Nuevo usuario</h3>
     <form id="fNew" class="row" autocomplete="off">
       <div><label for="nu">Usuario</label><input id="nu" placeholder="ej. jperez" required></div>
       <div><label for="nn">Nombre completo</label><input id="nn" placeholder="Juan Pérez" required></div>
+      <div><label for="ne">Correo (avisos de bitácora)</label><input id="ne" type="email" placeholder="jperez@bancofinandina.com"></div>
       <div><label for="np">Contraseña temporal</label><input id="np" type="text" placeholder="mín. 10, letras y números" required></div>
       <div><label for="nr">Rol</label><select id="nr"><option value="analista">Analista QA</option><option value="po">PO</option><option value="pmo_lider">PMO líder</option><option value="pmo">PMO</option><option value="ambientes">Ambientes</option><option value="ambientes_dev">Ambientes DEV</option><option value="admin">Administrador</option></select></div>
       <div id="nlBox" style="display:none"><label for="nl">Vincular con analista ya registrado en la bitácora</label><select id="nl"><option value="">— Crear ficha nueva —</option></select></div>
@@ -101,10 +102,11 @@ async function loadUsers(){
   const us = await api('GET', '/api/admin/users');
   $('users').innerHTML = us.map(u => `<tr>
     <td><strong>${esc(u.username)}</strong></td><td>${esc(u.name)}</td>
+    <td>${u.email ? esc(u.email) : '<span class="small">' + (u.role === 'analista' ? 'sin correo (no recibe avisos)' : '—') + '</span>'}</td>
     <td><select data-a="role" data-id="${u.id}" aria-label="Perfil de ${esc(u.username)}">${Object.keys(ROLES).map(k => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${ROLES[k]}</option>`).join('')}</select></td>
     <td><span class="pill ${u.active ? 'on' : 'off'}">${u.active ? 'Activo' : 'Inactivo'}</span>${u.must_change ? ' <span class="pill">cambio pendiente</span>' : ''}</td>
     <td>${fmt(u.last_login)}</td>
-    <td style="white-space:nowrap"><button data-a="pw" data-id="${u.id}">Restablecer clave</button><button data-a="act" data-id="${u.id}" data-v="${u.active ? 0 : 1}">${u.active ? 'Desactivar' : 'Activar'}</button><button data-a="rename" data-id="${u.id}" data-name="${esc(u.name)}">Editar nombre</button><button data-a="del" data-id="${u.id}" data-name="${esc(u.name)}" style="color:var(--crit)">Eliminar</button></td></tr>`).join('');
+    <td style="white-space:nowrap"><button data-a="pw" data-id="${u.id}">Restablecer clave</button><button data-a="act" data-id="${u.id}" data-v="${u.active ? 0 : 1}">${u.active ? 'Desactivar' : 'Activar'}</button><button data-a="rename" data-id="${u.id}" data-name="${esc(u.name)}">Editar nombre</button><button data-a="email" data-id="${u.id}" data-email="${esc(u.email || '')}">Correo</button><button data-a="del" data-id="${u.id}" data-name="${esc(u.name)}" style="color:var(--crit)">Eliminar</button></td></tr>`).join('');
 }
 $('users').addEventListener('click', async e => {
   const b = e.target.closest('button'); if(!b) return;
@@ -117,6 +119,9 @@ $('users').addEventListener('click', async e => {
       const nn = prompt('Nuevo nombre completo (se actualiza también en la bitácora y en los proyectos asignados):', b.dataset.name);
       if(!nn || !nn.trim() || nn.trim() === b.dataset.name) return;
       await api('PATCH', '/api/admin/users/' + id, { name: nn.trim() }); say('msgU', 'Nombre actualizado.', 'ok');
+    } else if(b.dataset.a === 'email'){
+      const em = prompt('Correo @bancofinandina.com (para los avisos de la bitácora). Déjalo vacío para quitarlo:', b.dataset.email || ''); if(em === null) return;
+      await api('PATCH', '/api/admin/users/' + id, { email: em.trim() }); say('msgU', em.trim() ? 'Correo guardado.' : 'Correo eliminado.', 'ok');
     } else if(b.dataset.a === 'del'){
       if(!confirm('¿Eliminar a «' + b.dataset.name + '»? Ya no podrá ingresar. Si es analista, su bitácora se conserva. Si tiene proyectos asignados no se puede eliminar (desactívalo).')) return;
       const r = await api('DELETE', '/api/admin/users/' + id); say('msgU', 'Usuario eliminado.' + (r.bitacoraConservada ? ' Su bitácora se conservó en la pestaña Bitácora.' : ''), 'ok');
@@ -137,7 +142,7 @@ $('users').addEventListener('change', async e => {
 $('fNew').addEventListener('submit', async e => {
   e.preventDefault(); say('msgU', '');
   try{
-    await api('POST', '/api/admin/users', { username: $('nu').value, name: $('nn').value, password: $('np').value, role: $('nr').value, analistaId: $('nr').value === 'analista' ? $('nl').value : '' });
+    await api('POST', '/api/admin/users', { username: $('nu').value, name: $('nn').value, email: $('ne').value, password: $('np').value, role: $('nr').value, analistaId: $('nr').value === 'analista' ? $('nl').value : '' });
     say('msgU', 'Usuario creado. Comparte usuario y contraseña temporal por un canal seguro.', 'ok'); $('fNew').reset(); await loadUsers(); await loadLibres();
   }catch(err){ say('msgU', err.message, 'err'); }
 });
