@@ -86,8 +86,16 @@
       const cierre = closed ? (E.toYmd(E.closedAt(p)) || today) : '';
       let rFin = '';
       if (rIni && rIni <= today) rFin = closed ? (cierre < rIni ? rIni : cierre) : today;
-      return { received, closed, ini, plan, pFin, pFinBase, aus, pau, rec, rIni, rFin, cierre, est: Number(p.estDias) > 0 ? Number(p.estDias) : 0 };
+      const w = { received, closed, ini, plan, pFin, pFinBase, aus, pau, rec, rIni, rFin, cierre, est: Number(p.estDias) > 0 ? Number(p.estDias) : 0, pFinX: pFin, ext: 0, extDesde: '' };
+      /* Extensión automática: pasado el fin ajustado (que ya incluye las pausas y ausencias), el proyecto sigue activo hasta certificarse,
+         así que el plan crece de a un día hábil por cada día que pasa. Por eso sigue apareciendo en los meses siguientes mientras no se cierre. */
+      if (received && !closed && pFin && today > pFin) {
+        const ult = lastBizOn(today);
+        if (ult > pFin) { w.pFinX = ult; w.extDesde = E.addDays(pFin, 1); w.ext = activos(w, w.extDesde, ult); }
+      }
+      return w;
     }
+    function lastBizOn(d) { return E.isBizDay(d) ? d : lastBiz(d); }
     /* Pausas del proyecto: Map(día hábil → 'congelado' | 'ambiente' | 'bug') que la app calcula con los congelamientos, fallas de ambiente y bugs stopper. */
     const NOMAP = new Map();
     const pausasDe = p => (E.pausas && p && E.pausas(p)) || NOMAP;
@@ -127,9 +135,9 @@
       let bizMes = 0; for (let d = R.first; d <= R.last; d = E.addDays(d, 1)) if (E.isBizDay(d)) bizMes++;
       const ausN = unico ? ausEntre(ausDe(aid), R.first, R.last) : 0, ausente = unico && bizMes > 0 && ausN >= bizMes;
       /* planeados: la ventana planeada toca el mes; probados: la ventana real toca el mes (cerrados antes del mes no cuentan) */
-      const planeadosBrutos = mine.filter(x => overlap(x.w.ini, x.w.pFin, R.first, R.last));
+      const planeadosBrutos = mine.filter(x => overlap(x.w.ini, x.w.pFinX, R.first, R.last));
       /* un proyecto pausado (congelado, falla de ambiente o bug stopper) todo el tiempo que le tocaba en el mes no se le exige */
-      const enPausa = x => x.w.pau.size > 0 && activos(x.w, x.w.ini > R.first ? x.w.ini : R.first, x.w.pFin < R.last ? x.w.pFin : R.last) === 0;
+      const enPausa = x => x.w.pau.size > 0 && activos(x.w, x.w.ini > R.first ? x.w.ini : R.first, x.w.pFinX < R.last ? x.w.pFinX : R.last) === 0;
       const planeados = planeadosBrutos.filter(x => !enPausa(x));
       const probadosBrutos = R.first > today ? [] : mine.filter(x => x.w.rIni && x.w.rIni <= ref && (!x.w.closed || x.w.cierre >= R.first));
       const probados = probadosBrutos.filter(x => !(x.w.pau.size > 0 && activos(x.w, x.w.rIni > R.first ? x.w.rIni : R.first, x.w.closed && x.w.cierre < ref ? x.w.cierre : ref) === 0 && bizDaysIn(x.w.rIni > R.first ? x.w.rIni : R.first, ref) > 0));
@@ -223,7 +231,7 @@
       const aus = (aid != null && !Array.isArray(aid) && typeof aid !== 'object') ? ausDe(aid) : NOSET;
       days.forEach(d => {
         if (aus.has(d)) { diasAus++; if (d <= today) diasReal++; return; }
-        const ap = mine.filter(x => x.w.ini && x.w.pFin && x.w.ini <= d && d <= x.w.pFin && !x.w.pau.has(d));
+        const ap = mine.filter(x => x.w.ini && x.w.pFinX && x.w.ini <= d && d <= x.w.pFinX && !x.w.pau.has(d));
         ap.forEach(x => plan.set(x.p.id, (plan.get(x.p.id) || 0) + 1 / ap.length));
         if (ap.length) totPlan++;
         if (d <= today) {
@@ -254,8 +262,8 @@
         const esp = esperadoA(w, refEsp);
         const eje = w.received || w.closed ? ejecutadoA(p, w, w.closed && w.cierre && w.cierre < today ? w.cierre : today) : null;
         /* días pausados desde que empezó la prueba real hasta hoy o el cierre */
-        const cnt = { congelado: 0, bug: 0, ambiente: 0 };
-        if (w.rIni) { const hasta = w.closed && w.cierre && w.cierre < today ? w.cierre : today; w.pau.forEach((t, d) => { if (d >= w.rIni && d <= hasta) cnt[t]++; }); }
+        const cnt = { congelado: 0, bug: 0, ambiente: 0, definicion: 0 };
+        if (w.rIni) { const hasta = w.closed && w.cierre && w.cierre < today ? w.cierre : today; w.pau.forEach((t, d) => { if (d >= w.rIni && d <= hasta && cnt[t] != null) cnt[t]++; }); }
         const pausaHoy = estado === 'en_pruebas' ? (w.pau.get(today) || (E.isBizDay(today) ? '' : (lastPausa(w, today) || ''))) : '';
         /* causas día por día (un día puede tener varias: congelado, falla de ambiente, bug, o falla de ambiente parcial que no frena el plazo) */
         const det = E.pausasDet ? E.pausasDet(p) : null, dias = {};
@@ -269,16 +277,20 @@
           const cs = causasHoy.length ? causasHoy : (pausaHoy ? [pausaHoy] : []);
           if (cs.includes('bug')) color = 'azul';
           else if (cs.includes('ambiente')) color = 'naranja';
-          else if (cs.includes('congelado')) color = 'amarillo';
+          else if (cs.includes('congelado') || cs.includes('definicion')) color = 'amarillo';
           else if (w.pFin && today > w.pFin) color = bugsAb > 0 ? 'azul' : 'rojo';   /* llegó el día de certificar y no se certificó: por bugs abiertos (azul) o vencido sin razón (rojo) */
           else color = 'verde';
         }
-        const CAUSA = { bug: 'bug stopper abierto', ambiente: 'falla de ambiente (total)', congelado: 'congelado por prioridad' };
+        const CAUSA = { bug: 'bug stopper abierto', ambiente: 'falla de ambiente (total)', congelado: 'congelado por prioridad', definicion: 'definición pendiente' };
         const cz = causasHoy.length ? causasHoy : (pausaHoy ? [pausaHoy] : []);
         const motivo = cz.length ? 'Detenido por: ' + cz.map(c => CAUSA[c]).join(' + ') : color === 'azul' ? 'Pasó la fecha de certificación y hay bugs abiertos' : color === 'rojo' ? 'Venció la fecha de certificación y no se ha certificado' : '';
         return {
           id: p.id, nombre: p.name || '', analistaId: a ? String(a.id) : '', analista: a ? a.name : 'Sin analista', estado, color, motivo, pausa: pausaHoy, causas: cz, dias, avance: false,
           recibido: w.rec || '', inicio: w.ini || '', finPlan: w.pFin || '', finPlanBase: w.pFinBase || '',
+          finExt: w.pFinX || w.pFin || '', diasExt: w.ext, extDesde: w.extDesde,
+          entregaVencida: !w.received && !w.closed && !!w.ini && w.ini < today,
+          primeraEntrega: p.primeraEntrega || (p.reprog && p.reprog[0] && p.reprog[0].de) || (!w.received ? (w.ini || '') : ''),
+          reprogN: Array.isArray(p.reprog) ? p.reprog.length : 0, recibidoMomento: p.recibidoMomento || '',
           conAusencia: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase && w.aus.size), conPausa: !!(w.pFin && w.pFinBase && w.pFin !== w.pFinBase && w.pau.size),
           inicioReal: w.rIni && w.rIni <= today ? w.rIni : '', cierre: w.cierre || '', diasPausa: cnt,
           segmentos: w.rIni && w.rIni <= today ? segmentos(w, today) : [],

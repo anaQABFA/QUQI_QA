@@ -56,6 +56,21 @@ Cabecera obligatoria: `Authorization: Bearer <llave>` (también se acepta `X-API
 - **bugs**: `vinculado` (si el proyecto tiene configurada la consulta de bugs de Azure), `total`, `abiertos`.
 - **planPruebasUrl**: enlace al plan de pruebas de Azure Test Plans vinculado (o `null`).
 
+## Congelamiento (`congelamiento`, en cada proyecto y en el detalle)
+
+Periodos en que el proyecto no pudo avanzar. Fluxor los usa para que el cronograma no corra esos días.
+
+| Motivo (`motivo`) | De dónde sale en QUQI | Se descongela cuando… |
+|---|---|---|
+| `prioridad` | Seguimiento «Congelado» con motivo *Prioridad de otro proyecto* | se registra «Reanudado» |
+| `definicion` | Seguimiento «Congelado» con motivo *Definición* (se espera un nuevo desarrollo) | se registra «Reanudado» (entregaron el desarrollo) |
+| `ambiente` | «Falla de ambiente» con alcance **total** (la parcial no congela) | se pone la fecha de solución |
+| `stopper` | «Bug stopper» abierto | se marca resuelto |
+
+- `congeladoAhora`, `motivosActivos` (los motivos abiertos hoy) y `desde` (el periodo abierto más antiguo).
+- `diasHabiles`: días hábiles congelados; un día con dos motivos cuenta una vez. `dias`: esos días (`yyyy-MM-dd`).
+- `periodos[]`: `{ motivo, etiqueta, detalle, desde, hasta, abierto, diasHabiles }`. `hasta` es el día en que se reanudó (ese día ya no está congelado) y es `null` si sigue abierto.
+
 ## Detalle (`/api/integracion/proyectos/{id}/detalle`)
 ```json
 {
