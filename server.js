@@ -9,6 +9,7 @@ const ai = require('./lib/ai');
 const azure = require('./lib/azure');
 const ambientes = require('./lib/ambientes');
 const bitAviso = require('./lib/bitacora_aviso');
+const bugAns = require('./lib/bug_ans');
 const cargue = require('./lib/cargue');
 const perm = require('./lib/perm');
 const apikeys = require('./lib/apikeys');
@@ -128,9 +129,10 @@ app.use('/api/ambientes-cola', wrap(async (req, res, next) => {
   if (req.method !== 'POST') return res.status(405).set('Allow', 'POST').json({ error: 'Usa POST.' });
   next();
 }));
-app.post('/api/ambientes-cola/pendientes', wrap(async (req, res) => { bitAviso.disparar(); res.json({ mensajes: await ambientes.colaPendientes() }); }));
+app.post('/api/ambientes-cola/pendientes', wrap(async (req, res) => { bitAviso.disparar(); bugAns.disparar(); res.json({ mensajes: await ambientes.colaPendientes() }); }));
 /* Disparo externo de los avisos de bitácora (si el correo va por «push», un cron gratuito puede llamar aquí con la misma clave). */
 app.post('/api/ambientes-cola/bitacora', wrap(async (req, res) => res.json(await bitAviso.tick())));
+app.post('/api/ambientes-cola/bugs-ans', wrap(async (req, res) => res.json(await bugAns.tick({ force: true }))));
 app.post('/api/ambientes-cola/confirmar', wrap(async (req, res) => res.json(await ambientes.colaConfirmar(req.body && req.body.ids))));
 
 /* ---------- puerta de acceso ---------- */
@@ -636,5 +638,5 @@ app.use((req, res) => res.status(404).type('text').send('No encontrado'));
   for (const u of (await db.q("SELECT id, name, role FROM users WHERE role='analista' AND active")).rows) { try { await ensureAnalyst(u); } catch (e) { console.error('Ficha de bitácora de ' + u.name + ': ' + e.message); } }
   const port = process.env.PORT || 3000;
   await cargue.init();
-  app.listen(port, () => { azure.startScheduler(broadcast, analystsList); ambientes.startScheduler(broadcast); bitAviso.startScheduler(); console.log('QUQI_QA escuchando en el puerto ' + port + (ai.enabled() ? ' · IA: Gemini (' + ai.MODEL + ')' : ' · IA desactivada (falta GEMINI_API_KEY)') + (azure.enabled() ? ' · Azure DevOps: ' + azure.org() + ' (sync cada ' + azure.syncMinutes() + ' min)' : ' · Azure DevOps desactivado')); });
+  app.listen(port, () => { azure.startScheduler(broadcast, analystsList); ambientes.startScheduler(broadcast); bitAviso.startScheduler(); bugAns.startScheduler(); console.log('QUQI_QA escuchando en el puerto ' + port + (ai.enabled() ? ' · IA: Gemini (' + ai.MODEL + ')' : ' · IA desactivada (falta GEMINI_API_KEY)') + (azure.enabled() ? ' · Azure DevOps: ' + azure.org() + ' (sync cada ' + azure.syncMinutes() + ' min)' : ' · Azure DevOps desactivado')); });
 })().catch(e => { console.error('No se pudo iniciar:', e.message); process.exit(1); });

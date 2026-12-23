@@ -432,10 +432,11 @@
   .pru-big{ font-size:28px; font-weight:700; line-height:1.1; }
   .pru-formula{ font-size:13px; color:var(--text-secondary); background:var(--surface-alt); border-radius:10px; padding:8px 12px; margin:8px 0; }
   .prio{ display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid var(--border); white-space:nowrap; }
-  .prio.p1{ background:rgba(208,59,59,.14); color:var(--critical); border-color:rgba(208,59,59,.4); }
-  .prio.p2{ background:rgba(236,131,90,.16); color:var(--serious-ink); border-color:rgba(236,131,90,.45); }
-  .prio.p3{ background:rgba(250,178,25,.16); color:var(--warn-ink); border-color:rgba(250,178,25,.45); }
-  .prio.p4{ background:var(--surface-alt); color:var(--text-secondary); }
+  .prio.p0{ background:rgba(208,59,59,.14); color:var(--critical); border-color:rgba(208,59,59,.4); }
+  .prio.p1{ background:rgba(236,131,90,.16); color:var(--serious-ink); border-color:rgba(236,131,90,.45); }
+  .prio.p2{ background:rgba(250,178,25,.16); color:var(--warn-ink); border-color:rgba(250,178,25,.45); }
+  .prio.p3{ background:var(--surface-alt); color:var(--text-secondary); }
+  select.prio-sel{ width:auto; max-width:190px; padding:2px 6px; font-size:12px; }
   .prio.auto{ border-style:dashed; }
   .azfilters{ display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:6px 0 10px; }
   .azfilters select{ width:auto; max-width:220px; padding:4px 8px; font-size:12.5px; }
@@ -1104,6 +1105,10 @@ function hoursBetween(a, b, cfg){
   return total;
 }
 function stripAcc(s){ return String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,''); }
+/* Prioridad (campo Priority de Azure, 0–3): 0 → Crítica · 1 → Alta · 2 → Media · 3 (y 4) → Baja. Sin prioridad se usa la severidad.
+   El analista puede cambiarla en QUQI_QA (queda en p.bugPrio y no toca Azure). */
+const TIER_OF_PRIO = ['critica','alta','media','baja'];
+const SEV_BY_PRIO = n => TIER_OF_PRIO[n] || 'media';
 function severityKey(s){
   const t = stripAcc(s).toLowerCase().trim();
   if(/^1\b|crit|bloque|blocker|urgent/.test(t)) return 'critica';
@@ -1113,8 +1118,9 @@ function severityKey(s){
 }
 const SEV_LABEL = {critica:'Crítica', alta:'Alta', media:'Media', baja:'Baja'};
 function isClosedState(e){ return /closed|cerrad|resolv|resuel|done|hecho|complet|removed|eliminad/i.test(String(e||'')); }
+function bugTier(b){ return TIER_OF_PRIO[bugPriority(b).n]; }
 function evalBug(b, cfg, now){
-  const sev = severityKey(b.s), limite = cfg.horas[sev];
+  const sev = bugTier(b), limite = cfg.horas[sev];
   const start = toDate(b.c);
   const end = toDate(cfg.evento==='activacion' ? (b.a || b.r || b.k) : (b.r || b.k));
   if(!start) return {sev, limite, estado:'sin_fecha', horas:null};
@@ -1124,13 +1130,15 @@ function evalBug(b, cfg, now){
   return {sev, limite, horas:h, estado: h>limite ? 'vencido' : 'en_curso'};
 }
 
-/* ---- Prioridad del bug: la de Azure (1-4); si no la trae se asigna según la severidad (crítica→P1 … baja→P4; sin dato→P3) ---- */
-const PRIO_LABEL = {1:'P1 · Crítica', 2:'P2 · Alta', 3:'P3 · Media', 4:'P4 · Baja'};
-const SEV_TO_PRIO = {critica:1, alta:2, media:3, baja:4};
+/* ---- Prioridad del bug (0–3): la que fijó el analista en QUQI_QA (b.pov), si no la de Azure; si Azure no la trae se asigna según la severidad (crítica→P0 … baja→P3) ---- */
+const PRIO_LABEL = {0:'P0 · Crítica', 1:'P1 · Alta', 2:'P2 · Media', 3:'P3 · Baja'};
+const SEV_TO_PRIO = {critica:0, alta:1, media:2, baja:3};
 function bugPriority(b){
-  const n = parseInt(String((b && b.pr) || '').trim(), 10);
-  if(n>=1 && n<=4) return {n:n, auto:false};
-  return {n: SEV_TO_PRIO[severityKey((b && b.s) || '')] || 3, auto:true};
+  const o = b && b.pov!=null && b.pov!=='' ? parseInt(b.pov, 10) : NaN;
+  if(o>=0 && o<=3) return {n:o, auto:false, manual:true};
+  const raw = String((b && b.pr) || '').trim(), n = parseInt(raw, 10);
+  if(raw!=='' && n>=0 && n<=4) return {n:Math.min(n, 3), auto:false};
+  return {n: SEV_TO_PRIO[severityKey((b && b.s) || '')], auto:true};
 }
 /* Grupos para filtrar: abiertos / cerrados / en pruebas QA / ambiente (por estado, etiqueta o título). */
 function bugIsQA(b){ return !isClosedState(b.e) && /prueba|testing|\btest\b|\bqa\b|verific|valida|retest/i.test(String(b.e||'')); }
@@ -1541,6 +1549,7 @@ function ambDefaults(env){
     correos: AMB_CORREOS_DEF.join(', '),
     evidenciaUrl: 'https://docs.google.com/spreadsheets/d/1qZUDKW2nHN11ArlwxA9LhLOx_271q5wCrmOjUMONeAU/edit?gid=1330488244#gid=1330488244',
     horasRecordatorio: 24,
+    ans: { horas: 24, laboral: true, inicio: 8, fin: 17 },
     azure: { org:'BancoFinandina', proyecto:'Gestion Proyectos', area:'Gestion Proyectos\\QA', iteracion:'Gestion Proyectos\\Backlog', etiqueta: env==='dev' ? 'Ambiente DEV' : 'Ambiente QA', flujo:'QA', estadoCierre:'Cerrado' },
     resp: JSON.parse(JSON.stringify(AMB_RESP_DEF))
   };
@@ -1550,6 +1559,12 @@ function mergeAmb(saved, env){
   if(typeof saved.correos==='string' && saved.correos.trim()) d.correos = saved.correos;
   if(typeof saved.evidenciaUrl==='string') d.evidenciaUrl = saved.evidenciaUrl;
   if(Number(saved.horasRecordatorio) > 0) d.horasRecordatorio = Number(saved.horasRecordatorio);
+  if(saved.ans){
+    const a = saved.ans, n = (v, def, lo, hi) => (v==null || v==='' || isNaN(Number(v)) || Number(v) < lo || Number(v) > hi) ? def : Number(v);
+    d.ans.horas = n(a.horas, d.ans.horas, 1, 720); d.ans.inicio = Math.round(n(a.inicio, d.ans.inicio, 0, 23)); d.ans.fin = Math.round(n(a.fin, d.ans.fin, 1, 24));
+    if(d.ans.fin <= d.ans.inicio){ d.ans.inicio = 8; d.ans.fin = 17; }
+    if(a.laboral != null) d.ans.laboral = !!a.laboral;
+  }
   if(saved.azure) Object.keys(d.azure).forEach(k => { if(typeof saved.azure[k]==='string') d.azure[k] = saved.azure[k]; });
   if(saved.resp) Object.keys(saved.resp).forEach(k => { const r = saved.resp[k] || {}; d.resp[k] = { nombre:String(r.nombre||''), correo:String(r.correo||'') }; });
   return d;
@@ -3310,6 +3325,7 @@ function viewProjectDetail(){
     <div class="flexend" style="margin-top:10px;">${isClosed(p) ? `<button class="btn btn-sm btn-primary" data-act="seg-full" data-id="${escapeHtml(p.id)}" type="button">Ver todo el seguimiento</button><button class="btn btn-sm" data-act="report-pdf" data-id="${escapeHtml(p.id)}" type="button">📄 Informe PDF</button><button class="btn btn-sm" data-act="seg-download" data-id="${escapeHtml(p.id)}" type="button">⬇ Novedades (Excel)</button><button class="btn btn-sm" data-act="cert-reopen" type="button">${certified ? 'Reabrir certificación' : 'Reabrir proyecto'}</button>` : ''}${desestBtn(p)}<button class="btn btn-sm btn-ghost" data-act="del-ask" data-id="${escapeHtml(p.id)}" type="button">🗑 Eliminar proyecto</button></div>${delBox(p.id)}${desestBox(p)}</div>`;
   body += pqSearchPanel(p, editing ? null : view.length, source.length);
   body += asigPanel(p);
+  body += devPanel(p);
   body += recepcionPanel(p);
   body += fechasPanel(p);
   body += qaClockPanel(p);
@@ -3359,28 +3375,30 @@ function azAgo(iso){
   const m = Math.max(0, Math.round((Date.now() - d.getTime()) / 60000));
   return m < 1 ? 'hace un momento' : m < 60 ? 'hace ' + m + ' min' : m < 1440 ? 'hace ' + Math.round(m/60) + ' h' : 'hace ' + Math.round(m/1440) + ' d';
 }
-function azSummary(doc){
-  const bugs = doc.bugs || [], now = new Date();
+function azSummary(doc, pid){
+  const pj = projects.find(x => x.id===pid), ov = (pj && pj.bugPrio) || {};
+  const bugs = (doc.bugs || []).map(b => ov[b.id]!=null ? Object.assign({}, b, {pov: ov[b.id]}) : b), now = new Date();
   const open = bugs.filter(b => !isClosedState(b.e)), sev = {critica:0, alta:0, media:0, baja:0};
   open.forEach(b => { const s = evalBug(b, ansCfg, now).sev; if(sev[s]!=null) sev[s]++; });
   const t = (l,v) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div></div>`;
   return `<div class="daytiles">${t('Bugs vinculados', bugs.length)}${t('Abiertos', open.length)}${t('Cerrados / resueltos', bugs.length - open.length)}${t('Abiertos críticos / altos', sev.critica + ' / ' + sev.alta)}${t('Abiertos medios / bajos', sev.media + ' / ' + sev.baja)}</div>`;
 }
 function azBugTable(doc, pid){
-  const now = new Date(), all = doc.bugs || [], multiPj = !!(doc.webBases && Object.keys(doc.webBases).length > 1);
+  const now = new Date(), proj = projects.find(x => x.id===pid), over = (proj && proj.bugPrio) || {}, canPrio = !!proj && canEdit() && !isClosed(proj);
+  const all = (doc.bugs || []).map(b => over[b.id]!=null ? Object.assign({}, b, {pov: over[b.id]}) : b), multiPj = !!(doc.webBases && Object.keys(doc.webBases).length > 1);
   const f = azFilt[pid] || {g:'todos', est:'', pri:''};
   const groups = [['todos','Todos'],['abiertos','Abiertos'],['cerrados','Cerrados'],['qa','En pruebas QA'],['ambiente','Ambiente']];
   const chips = groups.map(([k,l]) => `<button class="chipbtn ${f.g===k?'active':''}" data-act="az-fg" data-v="${k}" type="button">${l} (${all.filter(b => bugInGroup(b,k)).length})</button>`).join('');
   const states = Array.from(new Set(all.map(b => b.e).filter(Boolean))).sort();
   const selE = `<select data-f="azfEst" aria-label="Estado exacto en Azure"><option value="">Todos los estados</option>${states.map(s => `<option value="${escapeHtml(s)}" ${f.est===s?'selected':''}>${escapeHtml(s)} (${all.filter(b => b.e===s).length})</option>`).join('')}</select>`;
-  const selP = `<select data-f="azfPri" aria-label="Prioridad"><option value="">Todas las prioridades</option>${[1,2,3,4].map(n => `<option value="${n}" ${String(f.pri)===String(n)?'selected':''}>${PRIO_LABEL[n]} (${all.filter(b => bugPriority(b).n===n).length})</option>`).join('')}</select>`;
+  const selP = `<select data-f="azfPri" aria-label="Prioridad"><option value="">Todas las prioridades</option>${[0,1,2,3].map(n => `<option value="${n}" ${String(f.pri)===String(n)?'selected':''}>${PRIO_LABEL[n]} (${all.filter(b => bugPriority(b).n===n).length})</option>`).join('')}</select>`;
   const list = all.filter(b => bugInGroup(b, f.g) && (!f.est || b.e===f.est) && (!f.pri || String(bugPriority(b).n)===String(f.pri)))
     .map(b => ({b, ev: evalBug(b, ansCfg, now), pr: bugPriority(b), cl: isClosedState(b.e)}))
     .sort((x,y) => (x.cl - y.cl) || (x.pr.n - y.pr.n) || String(y.b.c||'').localeCompare(String(x.b.c||'')));
   const rows = list.map(({b, ev, pr}) =>
-    `<tr><td class="mono" data-label="Bug">${azBugUrl(doc, b) ? `<a class="az-link" href="${escapeHtml(azBugUrl(doc, b))}" target="_blank" rel="noopener noreferrer">${escapeHtml(b.id)}</a>` : escapeHtml(b.id)}</td>${multiPj ? `<td data-label="Proyecto Azure">${escapeHtml(b.pj || '')}</td>` : ''}<td data-label="Título" style="min-width:180px">${escapeHtml(b.t)}</td><td data-label="Prioridad"><span class="prio p${pr.n}${pr.auto?' auto':''}" title="${pr.auto ? 'Azure no trae prioridad: se asignó según la severidad (' + SEV_LABEL[ev.sev] + ')' : 'Prioridad que trae Azure'}">${PRIO_LABEL[pr.n]}${pr.auto ? ' · auto' : ''}</span></td><td data-label="Severidad">${SEV_LABEL[ev.sev]}</td><td data-label="Estado">${escapeHtml(b.e)}</td><td data-label="Creado">${b.c ? fmtDate(b.c) : '—'}</td><td data-label="Padre (HU)" style="min-width:120px">${escapeHtml(String(b.p||'').slice(0,60))}</td></tr>`).join('');
+    `<tr><td class="mono" data-label="Bug">${azBugUrl(doc, b) ? `<a class="az-link" href="${escapeHtml(azBugUrl(doc, b))}" target="_blank" rel="noopener noreferrer">${escapeHtml(b.id)}</a>` : escapeHtml(b.id)}</td>${multiPj ? `<td data-label="Proyecto Azure">${escapeHtml(b.pj || '')}</td>` : ''}<td data-label="Título" style="min-width:180px">${escapeHtml(b.t)}</td><td data-label="Prioridad">${canPrio ? `<select class="prio-sel prio p${pr.n}${pr.auto?' auto':''}" data-f="bugPrio" data-id="${escapeHtml(b.id)}" aria-label="Prioridad del bug ${escapeHtml(b.id)}" title="Solo la prioridad se puede editar aquí (no cambia Azure). Define el ANS: P0 Crítica, P1 Alta, P2 Media, P3 Baja.">${[0,1,2,3].map(n => `<option value="${n}" ${pr.n===n?'selected':''}>${PRIO_LABEL[n]}</option>`).join('')}<option value="">↺ Volver a la de Azure${b.pr!=='' && b.pr!=null ? ' (P' + escapeHtml(String(b.pr)) + ')' : ' / severidad'}</option></select>${pr.manual ? '<div class="small">editada</div>' : pr.auto ? '<div class="small">auto (severidad)</div>' : ''}` : `<span class="prio p${pr.n}${pr.auto?' auto':''}" title="${pr.manual ? 'Prioridad fijada por el analista en QUQI_QA' : pr.auto ? 'Azure no trae prioridad: se asignó según la severidad (' + SEV_LABEL[SEV_BY_PRIO(pr.n)] + ')' : 'Prioridad que trae Azure'}">${PRIO_LABEL[pr.n]}${pr.manual ? ' · editada' : pr.auto ? ' · auto' : ''}</span>`}</td><td data-label="Severidad">${SEV_LABEL[severityKey(b.s)]}</td><td data-label="ANS">${ev.estado==='vencido' || ev.estado==='incumple' ? `<span class="badge ans-incumple"><span class="dot"></span>${ev.estado==='vencido' ? 'Vencido' : 'Incumple'} · ${ev.limite} h</span>` : ev.estado==='cumple' ? `<span class="badge ans-cumple"><span class="dot"></span>Cumple · ${ev.limite} h</span>` : `<span class="small">${ev.estado==='en_curso' ? 'En curso · ' + ev.limite + ' h' : '—'}</span>`}</td><td data-label="Estado">${escapeHtml(b.e)}</td><td data-label="Creado">${b.c ? fmtDate(b.c) : '—'}</td><td data-label="Padre (HU)" style="min-width:120px">${escapeHtml(String(b.p||'').slice(0,60))}</td></tr>`).join('');
   const empty = rows ? '' : '<p class="small" style="padding:10px;">Ningún bug cumple los filtros elegidos.</p>';
-  return `<div class="chipbar">${chips}</div><div class="azfilters">${selE}${selP}<span class="small">${list.length} de ${all.length} · abiertos primero, por prioridad. «En pruebas QA» y «Ambiente» se detectan por el estado, la etiqueta o el título.</span></div><div class="scroll-y"><table class="stack"><thead><tr><th>Bug</th>${multiPj ? '<th>Proyecto Azure</th>' : ''}<th>Título</th><th>Prioridad</th><th>Severidad</th><th>Estado</th><th>Creado</th><th>Padre (HU)</th></tr></thead><tbody>${rows}</tbody></table>${empty}</div>`;
+  return `<div class="chipbar">${chips}</div><div class="azfilters">${selE}${selP}<span class="small">${list.length} de ${all.length} · abiertos primero, por prioridad. «En pruebas QA» y «Ambiente» se detectan por el estado, la etiqueta o el título.</span></div><div class="scroll-y"><table class="stack"><thead><tr><th>Bug</th>${multiPj ? '<th>Proyecto Azure</th>' : ''}<th>Título</th><th>Prioridad</th><th>Severidad</th><th>ANS</th><th>Estado</th><th>Creado</th><th>Padre (HU)</th></tr></thead><tbody>${rows}</tbody></table>${empty}</div>`;
 }
 /* ================= % de QA certificado ================= */
 function pruLiveHtml(c){
@@ -3477,10 +3495,10 @@ function azurePanel(p){
   const err = doc && doc.error ? `<div class="banner banner-warn" style="margin-bottom:12px;"><span>⚠️</span><span>No se pudo actualizar${doc.errorAt ? ' (' + fmtDateTime(doc.errorAt) + ')' : ''}: ${escapeHtml(doc.error)}${doc.syncedAt ? ' Se muestran los datos de la última sincronización buena.' : ''}</span></div>` : '';
   const err2 = msg ? `<div class="banner banner-warn" style="margin-bottom:12px;"><span>⚠️</span><span>${escapeHtml(msg)}</span></div>` : '';
   const when = doc && doc.syncedAt ? `Última sincronización: <strong>${fmtDateTime(doc.syncedAt)}</strong> (${azAgo(doc.syncedAt)})${azInfo && azInfo.syncMinutes ? ' · se actualiza sola cada ' + azInfo.syncMinutes + ' min' : ''}` : (busy ? 'Consultando Azure DevOps…' : 'Aún no se ha sincronizado.');
-  return `<div class="panel">${head('Bugs de este proyecto traídos en vivo desde Azure DevOps (solo lectura).')}
+  return `<div class="panel">${head('Bugs de este proyecto traídos en vivo desde Azure DevOps. Solo la prioridad se puede editar (define su ANS); lo demás es de solo lectura.')}
     ${azQueriesHtml(p, qs, multi, doc)}
     <p class="small" style="margin:0 0 12px;">${when}</p>${err}${err2}
-    ${doc && doc.syncedAt ? azSummary(doc) + (doc.truncated ? '<p class="small">Hay más de 1500 bugs con este vínculo: se muestran los primeros 1500. Acota con iteración o etiqueta.</p>' : '') : ''}
+    ${doc && doc.syncedAt ? azSummary(doc, p.id) + (doc.truncated ? '<p class="small">Hay más de 1500 bugs con este vínculo: se muestran los primeros 1500. Acota con iteración o etiqueta.</p>' : '') : ''}
     ${doc && (doc.bugs||[]).length ? `<details class="crit" data-key="azbugs" ${openDetails.has('azbugs')?'open':''}><summary>Bugs de Azure (${doc.bugs.length})</summary>${azBugTable(doc, p.id)}</details>` : ''}
     <div class="flexend"><button class="btn btn-sm" data-act="az-sync" type="button" ${busy?'disabled':''}>${busy ? 'Sincronizando…' : '↻ Sincronizar ahora'}</button>${qs.length < 1 + AZ_MAX_EXTRA ? '<button class="btn btn-sm" data-act="az-add" type="button">＋ Agregar otra consulta</button>' : ''}${multi ? '' : '<button class="btn btn-sm btn-ghost" data-act="az-edit" data-i="0" type="button">Editar vínculo</button><button class="btn btn-sm btn-ghost" data-act="az-unlink" data-i="0" type="button">Quitar vínculo</button>'}</div></div>`;
 }
@@ -4023,7 +4041,7 @@ function tilesHtml(day){
   const s = daySummary(day);
   const t = (l, v, sub) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="small">${sub}</div>` : ''}</div>`;
   return t('Probando', h1(s.prueba)) + t('Bloqueado', h1(s.bloqueado)) + t('Reunión', h1(s.reunion)) + t('Gestión', h1(s.gestion)) + (s.cita ? t('Cita médica', h1(s.cita)) : '')
-    + t('Bugs reportados', s.bugs, s.bugMin + ' min') + t('Jornada', h1(s.registrado).replace(' h','') + ' / 8 h', s.registrado>8 ? 'horas extra' : '');
+    + t('Jornada', h1(s.registrado).replace(' h','') + ' / 8 h', s.registrado>8 ? 'horas extra' : '');
 }
 function cap(s){ s = String(s||''); return s.charAt(0).toUpperCase() + s.slice(1); }
 function monthNavLabel(ym){ const [y,m] = ym.split('-').map(Number); return cap(new Date(y, m-1, 1).toLocaleDateString('es-CO', {month:'long', year:'numeric'})); }
@@ -4043,23 +4061,15 @@ function calendarHtml(a){
     <div class="cal">${cells}</div>
     <div class="legend">${ESTADOS.filter(e=>e.k!=='libre').map(e => `<span><i class="${e.cls}"></i>${e.label}</span>`).join('')}</div>`;
 }
-function bugProjectOptions(){
-  const a = analistas.find(x => x.id===bit.analystId), mine = a ? analystProjects(a) : [], seen = new Set();
-  return mine.concat(projects).filter(p => p && p.name && !seen.has(p.id) && seen.add(p.id)).map(p => `<option value="${escapeHtml(p.name)}"></option>`).join('');
-}
 function slotRows(day){
   return slotsOf(day).map(sl => {
     const x = day.slots[sl.k];
-    const chips = (x.bugs||[]).map((b,bi) => { const lk = bugLinkOf(b); return `<span class="chip" title="${escapeHtml(bugTitleFor(b.id) || b.n || '')}"><span class="mono">${lk ? `<a href="${escapeHtml(lk)}" target="_blank" rel="noopener" title="Abrir el bug en Azure DevOps">#${escapeHtml(b.id)} ↗</a>` : '#' + escapeHtml(b.id)}</span> · ${Number(b.min)||0} min${b.pn ? ' · ' + escapeHtml(b.pn) : ''}${b.n ? ' · ' + escapeHtml(b.n) : ''}<button type="button" data-act="bit-bug-del" data-s="${sl.k}" data-bi="${bi}" aria-label="Quitar bug">×</button></span>`; }).join('');
-    const form = bit.bugForm===sl.k
-      ? `<div class="bugform"><input type="text" id="bugId" placeholder="# Bug" aria-label="Número de bug" /><input type="number" id="bugMin" min="1" step="1" value="15" aria-label="Minutos" /><input type="text" id="bugPj" list="bugPjList" placeholder="Proyecto donde lo detectaste" aria-label="Proyecto donde se detectó el bug" /><datalist id="bugPjList">${bugProjectOptions()}</datalist><input type="url" id="bugUrl" placeholder="Enlace del bug en Azure (opcional)" aria-label="Enlace del bug" /><input type="text" id="bugNote" placeholder="Nota (opcional) · ej. reportando el bug" aria-label="Nota" /><button class="btn btn-sm btn-primary" type="button" data-act="bit-bug-add" data-s="${sl.k}">Agregar</button><button class="btn btn-sm btn-ghost" type="button" data-act="bit-bug-close">Cancelar</button></div>`
-      : `<button class="btn btn-sm btn-ghost" type="button" data-act="bit-bug-open" data-s="${sl.k}">+ Bug</button>`;
     return `<tr class="st-${x.e}" data-slot="${sl.k}">
       <td class="mono" style="white-space:nowrap;" data-label="Hora">${sl.label}</td>
       <td style="min-width:150px" data-label="Estado"><select data-f="slotE" data-s="${sl.k}" aria-label="Estado ${sl.label}">${ESTADOS.map(o => `<option value="${o.k}" ${x.e===o.k?'selected':''}>${o.label}</option>`).join('')}</select>
         ${x.e==='bloqueado' ? `<select data-f="slotM" data-s="${sl.k}" style="margin-top:4px;" aria-label="Motivo del bloqueo"><option value="">Motivo del bloqueo…</option>${MOTIVOS.map(mo => `<option ${x.m===mo?'selected':''}>${mo}</option>`).join('')}</select>` : ''}</td>
       <td style="min-width:190px" data-label="Descripción"><input type="text" data-f="slotD" data-s="${sl.k}" value="${escapeHtml(x.d)}" placeholder="Qué hizo en esta hora" aria-label="Descripción ${sl.label}" /></td>
-      <td style="min-width:200px" data-label="Bugs">${chips}${form}</td></tr>`;
+</tr>`;
   }).join('');
 }
 function dayViewHtml(a){
@@ -4067,7 +4077,7 @@ function dayViewHtml(a){
   return `<div class="panel-head"><div><h2>${escapeHtml(cap(fmtYmd(bit.date, {weekday:'long', day:'numeric', month:'long'})))}</h2><p class="hint">Bitácora de ${escapeHtml(a.name)} · marca cada hora como probando, bloqueado, reunión o gestión</p></div>
       <div class="flexrow"><button class="btn btn-sm" data-act="bit-shift" data-d="-1" type="button" aria-label="Día anterior">‹</button><button class="btn btn-sm" data-act="bit-today" type="button">Hoy</button><button class="btn btn-sm" data-act="bit-shift" data-d="1" type="button" aria-label="Día siguiente">›</button></div></div>
     <div class="daytiles" id="dayTiles">${tilesHtml(day)}</div>
-    <div class="tablewrap"><table class="slots stack"><thead><tr><th>Hora</th><th>Estado</th><th>Descripción</th><th>Bugs reportados en esta hora</th></tr></thead><tbody>${slotRows(day)}</tbody></table></div>
+    <div class="tablewrap"><table class="slots stack"><thead><tr><th>Hora</th><th>Estado</th><th>Descripción</th></tr></thead><tbody>${slotRows(day)}</tbody></table></div>
     <div class="flexrow" style="margin-top:12px;"><label style="display:flex;gap:8px;align-items:center;font-size:13px;"><input type="checkbox" data-f="extras" ${day.extras?'checked':''} /> Horas extras</label>
       <input type="text" data-f="extrasNota" value="${escapeHtml(day.extrasNota)}" placeholder="¿Cuántas y por qué? (opcional)" style="max-width:340px;" aria-label="Nota de horas extras" />
       <span id="saveState" class="savestate">${escapeHtml(bit.saveState)}</span></div>
@@ -4082,7 +4092,7 @@ function weekViewHtml(a){
       const x = day && day.slots[sl.k];
       const e = x ? x.e : 'libre';
       const txt = x ? (x.d || (e==='libre' ? '' : ESTADOS.find(o => o.k===e).label)) : '';
-      const bugs = x && x.bugs && x.bugs.length ? ' 🐞' + x.bugs.length : '';
+      const bugs = '';
       return `<td><div class="cell c-${e}" data-act="bit-open" data-date="${dates[i]}" role="button" tabindex="0" title="${escapeHtml(txt)}">${escapeHtml(txt)}${bugs}</div></td>`;
     }).join('')}</tr>`).join('');
   const totals = `<tr><td><strong>Totales</strong></td>${days.map(day => { const s = daySummary(day); return `<td class="small">${h1(s.prueba)} prueba<br>${h1(s.bloqueado)} bloq.${s.cita ? '<br>' + h1(s.cita) + ' cita méd.' : ''}${day && day.extras ? '<br>+ extras' : ''}</td>`; }).join('')}</tr>`;
@@ -4209,12 +4219,12 @@ function periodStats(a, dates){
   dates.forEach(d => {
     const day = getDay(a.id, d), s = daySummary(day), m = metaOf(a, d);
     if(s.registrado > 0) r.dias++;
-    r.prueba += s.prueba; r.bloqueado += s.bloqueado; r.reunion += s.reunion; r.gestion += s.gestion; r.cita += s.cita; r.bugs += s.bugs; r.bugMin += s.bugMin;
+    r.prueba += s.prueba; r.bloqueado += s.bloqueado; r.reunion += s.reunion; r.gestion += s.gestion; r.cita += s.cita;
     if(day){ if(day.extras) r.extras++; slotsOf(day).forEach(sl => { const x = day.slots[sl.k]; if(x && x.e==='bloqueado'){ const mo = x.m || 'Sin motivo'; r.motivos[mo] = (r.motivos[mo]||0) + sl.w; } }); }
     r.casos += m.c.tot; r.ok += m.c.ok; r.fail += m.c.fail; r.block += m.c.block;
-    const cr = creadosOf(a, d); r.creados += cr.tot; r.apoyoCreados += cr.apoyo; r.apoyoCasos += m.c.apoyo; r.apoyoH += apoyoHoras(a, d);
+    const cr = creadosOf(a, d), bc = bugsCreadosOf(a, d); r.bugs += bc.tot; r.creados += cr.tot; r.apoyoCreados += cr.apoyo; r.apoyoCasos += m.c.apoyo; r.apoyoH += apoyoHoras(a, d);
     if(m.k==='cumple' || m.k==='incumple'){ r.exig++; if(m.k==='cumple') r.cumple++; }
-    r.days.push({d, s, m, cr: cr.tot, ah: apoyoHoras(a, d)});
+    r.days.push({d, s, m, cr: cr.tot, bc: bc.tot, ah: apoyoHoras(a, d)});
   });
   r.reg = r.prueba + r.bloqueado + r.reunion + r.gestion + r.cita;
   r.topMotivo = Object.entries(r.motivos).sort((x,y) => y[1]-x[1])[0];
@@ -4260,7 +4270,7 @@ function bitSegHtml(act, cur){
 function bitTeamHtml(){
   const view = bit.tview, dates = periodDates(view);
   const rows = analistas.map(a => ({a, st: periodStats(a, dates), pr: analystProjects(a).filter(p => activeOnDay(p, ymd(new Date()))), fz: frozenProjectsOn(a, ymd(new Date()))}));
-  const tot = rows.reduce((t, r) => { ['prueba','bloqueado','reunion','gestion','cita','bugs','bugMin','casos','ok','fail','block','exig','cumple','extras','creados','apoyoH','apoyoCasos','apoyoCreados'].forEach(k => { t[k] = (t[k]||0) + r.st[k]; }); t.conReg += r.st.reg ? 1 : 0; return t; }, {conReg:0});
+  const tot = rows.reduce((t, r) => { ['prueba','bloqueado','reunion','gestion','cita','bugs','casos','ok','fail','block','exig','cumple','extras','creados','apoyoH','apoyoCasos','apoyoCreados'].forEach(k => { t[k] = (t[k]||0) + r.st[k]; }); t.conReg += r.st.reg ? 1 : 0; return t; }, {conReg:0});
   const tn = rows.reduce((o, r) => { Object.entries(r.st.motivos).forEach(([k,v]) => { o[k] = (o[k]||0) + v; }); return o; }, {});
   const teamSt = Object.assign({}, tot, {reg: (tot.prueba||0) + (tot.bloqueado||0) + (tot.reunion||0) + (tot.gestion||0) + (tot.cita||0), motivos: tn, topMotivo: Object.entries(tn).sort((x,y) => y[1]-x[1])[0]});
   const tile = (l, v, sub) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="small">${sub}</div>` : ''}</div>`;
@@ -4277,7 +4287,7 @@ function bitTeamHtml(){
       <td class="num" data-label="Casos ejecutados">${r.a.userId ? s.casos : '—'}</td><td class="num" data-label="Meta ${CASOS_META}/día">${r.a.userId ? metaTxt(r) : '<span class="small">—</span>'}</td>
       <td class="num" data-label="Creados">${r.a.userId ? s.creados : '—'}</td><td class="num" data-label="Apoyo" title="Horas registradas · casos ejecutados en proyectos de otros analistas">${s.apoyoH || s.apoyoCasos ? (s.apoyoH ? h1(s.apoyoH) : '0 h') + ' · ' + s.apoyoCasos + ' casos' : '—'}</td>
       <td class="num" data-label="Probando">${h1(s.prueba)}</td><td class="num" data-label="Bloqueado">${h1(s.bloqueado)}</td><td class="num" data-label="% bloqueo">${tp ? fmtPct(s.bloqueado / tp * 100) : '—'}</td>
-      <td class="num" data-label="Bugs" title="${s.bugMin} min en bugs">${s.bugs}</td>
+      <td class="num" data-label="Bugs creados" title="Bugs creados en Azure por el analista">${r.a.userId ? s.bugs : '—'}</td>
       <td class="num" data-label="Días registro / extra">${s.dias} / ${s.extras}</td><td data-label="Motivos de bloqueo">${esc2(motivo || '—')}</td></tr>`;
   }).join('');
   const foot = `<tr class="totrow"><td><strong>Equipo</strong></td><td></td><td class="num"><strong>${tot.casos||0}</strong></td><td class="num">${view==='dia' ? '' : (tot.exig ? `<strong>${tot.cumple}/${tot.exig}</strong> días` : '')}</td><td class="num"><strong>${tot.creados||0}</strong></td><td class="num">${tot.apoyoH || tot.apoyoCasos ? h1(tot.apoyoH) + ' · ' + (tot.apoyoCasos||0) + ' casos' : '—'}</td>
@@ -4287,9 +4297,9 @@ function bitTeamHtml(){
   const sumTxt = (analistas.length + ' analista' + (analistas.length===1?'':'s') + ', ' + tot.conReg + ' con horas registradas. ') + narrativa(teamSt, view, {team:true}).replace(/^Registró/, 'Registraron').replace(/Ejecutó/, 'Ejecutaron').replace(/Cumplió/, 'Cumplieron').replace(/No ejecutó/, 'No ejecutaron') + (metaDia ? ' ' + metaDia + '.' : '');
   return `<div class="panel"><div class="panel-head"><div><h2>Bitácora del equipo — ${esc2(periodLabel(view))}</h2><p class="hint">Resumen por analista. Haz clic en un nombre para ver su bitácora diaria, semanal y mensual, con sus proyectos y casos ejecutados.</p></div>
       <div class="flexrow">${bitSegHtml('bit-tview', view)}${bitNavHtml(view)}</div></div>
-    <div class="daytiles">${tile('Analistas con registro', tot.conReg + ' / ' + analistas.length)}${tile('Probando', h1(tot.prueba))}${tile('Bloqueado', h1(tot.bloqueado))}${tile('Casos ejecutados', tot.casos||0, 'meta ' + CASOS_META + ' por día hábil' + (tot.apoyoCasos ? ' · ' + tot.apoyoCasos + ' de apoyo' : ''))}${tile('Casos creados', tot.creados||0, 'cargados en Azure')}${tile('Apoyo a otros proyectos', h1(tot.apoyoH), (tot.apoyoCasos||0) + ' casos ejecutados')}${tile('Bugs reportados', tot.bugs||0, (tot.bugMin||0) + ' min')}</div>
+    <div class="daytiles">${tile('Analistas con registro', tot.conReg + ' / ' + analistas.length)}${tile('Probando', h1(tot.prueba))}${tile('Bloqueado', h1(tot.bloqueado))}${tile('Casos ejecutados', tot.casos||0, 'meta ' + CASOS_META + ' por día hábil' + (tot.apoyoCasos ? ' · ' + tot.apoyoCasos + ' de apoyo' : ''))}${tile('Casos creados', tot.creados||0, 'cargados en Azure')}${tile('Apoyo a otros proyectos', h1(tot.apoyoH), (tot.apoyoCasos||0) + ' casos ejecutados')}${tile('Bugs creados', tot.bugs||0, 'creados en Azure')}</div>
     <div class="banner banner-info" style="margin-bottom:14px;"><span>📝</span><span>${esc2(sumTxt)}</span></div>${window.__me ? '' : '<div style="margin-bottom:14px;">' + addAnalystForm() + '</div>'}
-    <div class="tablewrap"><table class="stack bitteam"><thead><tr><th>Analista</th><th>En pruebas</th><th class="num">Casos</th><th class="num">Meta ${CASOS_META}/día</th><th class="num">Creados</th><th class="num" title="Horas registradas y casos ejecutados en proyectos de otros analistas">Apoyo</th><th class="num">Probando</th><th class="num">Bloqueado</th><th class="num">% bloqueo</th><th class="num">Bugs</th><th class="num" title="Días con registro / días extras">Días reg. / extra</th><th>Motivos de bloqueo</th></tr></thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>
+    <div class="tablewrap"><table class="stack bitteam"><thead><tr><th>Analista</th><th>En pruebas</th><th class="num">Casos</th><th class="num">Meta ${CASOS_META}/día</th><th class="num">Creados</th><th class="num" title="Horas registradas y casos ejecutados en proyectos de otros analistas">Apoyo</th><th class="num">Probando</th><th class="num">Bloqueado</th><th class="num">% bloqueo</th><th class="num" title="Bugs creados en Azure">Bugs creados</th><th class="num" title="Días con registro / días extras">Días reg. / extra</th><th>Motivos de bloqueo</th></tr></thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>
     <p class="small" style="margin:10px 0 0;">Los casos ejecutados vienen de Azure Test Plans (quién y cuándo ejecutó cada caso: exitosos, fallidos y bloqueados). La meta de ${CASOS_META} casos aplica en días hábiles en que el analista tiene un proyecto en pruebas con plan de Azure vinculado. No se exige si el proyecto está congelado, tiene un bug stopper abierto o una falla de ambiente, ni más allá de los casos que le quedaban por ejecutar (si quedaban menos de ${CASOS_META}, la meta es esa cantidad). Si un caso se vuelve a ejecutar otro día, Azure solo conserva la última ejecución.</p></div>`;
 }
 
@@ -4329,17 +4339,17 @@ function casosDayHtml(a){
 function dayCellsTable(a, st, view){
   const rows = st.days.filter(x => view==='semana' || x.s.registrado>0 || x.m.c.tot>0 || (isBizDay(x.d) && x.d <= ymd(new Date()))).map(x => {
     const s = x.s;
-    return `<tr><td data-label="Día"><button type="button" class="namebtn" data-act="bit-open" data-date="${x.d}">${esc2(cap(fmtYmd(x.d, {weekday:'short', day:'numeric', month:'short'})))}</button></td><td class="num" data-label="Probando">${h1(s.prueba)}</td><td class="num" data-label="Bloqueado">${h1(s.bloqueado)}</td><td class="num" data-label="Reunión / gestión">${h1(s.reunion + s.gestion)}</td><td class="num" data-label="Bugs">${s.bugs}</td><td class="num" data-label="Casos">${x.m.c.tot}</td><td class="num" data-label="Creados">${x.cr}</td><td class="num" data-label="Apoyo">${x.ah ? h1(x.ah) : '—'}</td><td data-label="Meta">${metaBadge(x.m, true)}</td></tr>`;
+    return `<tr><td data-label="Día"><button type="button" class="namebtn" data-act="bit-open" data-date="${x.d}">${esc2(cap(fmtYmd(x.d, {weekday:'short', day:'numeric', month:'short'})))}</button></td><td class="num" data-label="Probando">${h1(s.prueba)}</td><td class="num" data-label="Bloqueado">${h1(s.bloqueado)}</td><td class="num" data-label="Reunión / gestión">${h1(s.reunion + s.gestion)}</td><td class="num" data-label="Bugs creados">${x.bc}</td><td class="num" data-label="Casos">${x.m.c.tot}</td><td class="num" data-label="Creados">${x.cr}</td><td class="num" data-label="Apoyo">${x.ah ? h1(x.ah) : '—'}</td><td data-label="Meta">${metaBadge(x.m, true)}</td></tr>`;
   }).join('');
-  return `<div class="tablewrap" style="margin-top:14px;"><table class="stack"><thead><tr><th>Día</th><th class="num">Probando</th><th class="num">Bloqueado</th><th class="num">Reunión / gestión</th><th class="num">Bugs</th><th class="num">Casos</th><th class="num">Creados</th><th class="num">Apoyo</th><th>Meta ${CASOS_META}</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="small" style="padding:12px;">Sin datos en este período.</td></tr>'}</tbody>
-    <tfoot><tr class="totrow"><td><strong>Total</strong></td><td class="num">${h1(st.prueba)}</td><td class="num">${h1(st.bloqueado)}</td><td class="num">${h1(st.reunion + st.gestion)}</td><td class="num">${st.bugs}</td><td class="num"><strong>${st.casos}</strong></td><td class="num"><strong>${st.creados}</strong></td><td class="num">${st.apoyoH ? h1(st.apoyoH) : '—'}</td><td>${st.exig ? st.cumple + '/' + st.exig + ' días' : ''}</td></tr></tfoot></table></div>`;
+  return `<div class="tablewrap" style="margin-top:14px;"><table class="stack"><thead><tr><th>Día</th><th class="num">Probando</th><th class="num">Bloqueado</th><th class="num">Reunión / gestión</th><th class="num">Bugs creados</th><th class="num">Casos</th><th class="num">Creados</th><th class="num">Apoyo</th><th>Meta ${CASOS_META}</th></tr></thead><tbody>${rows || '<tr><td colspan="9" class="small" style="padding:12px;">Sin datos en este período.</td></tr>'}</tbody>
+    <tfoot><tr class="totrow"><td><strong>Total</strong></td><td class="num">${h1(st.prueba)}</td><td class="num">${h1(st.bloqueado)}</td><td class="num">${h1(st.reunion + st.gestion)}</td><td class="num"><strong>${st.bugs}</strong></td><td class="num"><strong>${st.casos}</strong></td><td class="num"><strong>${st.creados}</strong></td><td class="num">${st.apoyoH ? h1(st.apoyoH) : '—'}</td><td>${st.exig ? st.cumple + '/' + st.exig + ' días' : ''}</td></tr></tfoot></table></div>`;
 }
 function analystSummaryHtml(a, view){
   const st = periodStats(a, periodDates(view)), m = view==='dia' ? metaOf(a, bit.date) : null;
   const tile = (l, v, sub) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div>${sub ? `<div class="small">${sub}</div>` : ''}</div>`;
   const metaTile = view==='dia' ? tile('Meta ' + CASOS_META, m.k==='cumple' ? '✓' : m.k==='incumple' ? '✗' : '—', m.k==='cumple' ? 'cumplida' : m.k==='incumple' ? 'bajo la meta' : m.k==='en_curso' ? 'faltan ' + Math.max(0, CASOS_META - m.c.tot) : '') : tile('Meta ' + CASOS_META, st.exig ? fmtPct(st.cumple / st.exig * 100) : '—', st.exig ? st.cumple + ' de ' + st.exig + ' días' : 'sin días exigibles');
   return {st, html: `<div class="panel"><div class="panel-head"><div><h2>Resumen ${VIEW_NAME[view]} — ${esc2(periodLabel(view))}</h2><p class="hint">Cómo le fue a ${esc2(a.name)}</p></div>${bitNavHtml(view)}</div>
-    <div class="daytiles">${tile('Probando', h1(st.prueba))}${tile('Bloqueado', h1(st.bloqueado))}${tile('Reunión / gestión', h1(st.reunion + st.gestion))}${st.cita ? tile('Cita médica', h1(st.cita)) : ''}${tile('Bugs reportados', st.bugs, st.bugMin + ' min')}${tile('Casos ejecutados', a.userId ? st.casos : '—', st.casos ? st.ok + ' ✓ · ' + st.fail + ' ✗ · ' + st.block + ' ⛔' + (st.apoyoCasos ? ' · ' + st.apoyoCasos + ' de apoyo' : '') : '')}${tile('Casos creados', a.userId ? st.creados : '—', st.apoyoCreados ? st.apoyoCreados + ' de apoyo' : 'cargados en Azure')}${tile('Apoyo a otros', h1(st.apoyoH), st.apoyoCasos ? st.apoyoCasos + ' casos ejecutados' : 'horas registradas')}${metaTile}${tile('Días con registro', st.dias, st.extras ? st.extras + ' con horas extra' : '')}</div>
+    <div class="daytiles">${tile('Probando', h1(st.prueba))}${tile('Bloqueado', h1(st.bloqueado))}${tile('Reunión / gestión', h1(st.reunion + st.gestion))}${st.cita ? tile('Cita médica', h1(st.cita)) : ''}${tile('Bugs creados', st.bugs, 'creados en Azure')}${tile('Casos ejecutados', a.userId ? st.casos : '—', st.casos ? st.ok + ' ✓ · ' + st.fail + ' ✗ · ' + st.block + ' ⛔' + (st.apoyoCasos ? ' · ' + st.apoyoCasos + ' de apoyo' : '') : '')}${tile('Casos creados', a.userId ? st.creados : '—', st.apoyoCreados ? st.apoyoCreados + ' de apoyo' : 'cargados en Azure')}${tile('Apoyo a otros', h1(st.apoyoH), st.apoyoCasos ? st.apoyoCasos + ' casos ejecutados' : 'horas registradas')}${metaTile}${tile('Días con registro', st.dias, st.extras ? st.extras + ' con horas extra' : '')}</div>
     <div class="banner banner-info"><span>📝</span><span>${esc2(narrativa(st, view, {meta:m}))}</span></div></div>`};
 }
 function analystProjectsHtml(a){
@@ -4378,7 +4388,7 @@ function bitAnalystHtml(a, teamViewer){
   const view = bit.view, sum = analystSummaryHtml(a, view);
   const chips = teamViewer ? `<div class="panel tight"><div class="flexrow" style="justify-content:space-between;"><div class="flexrow"><button class="btn btn-sm" data-act="bit-team" type="button">← Equipo</button><span role="tablist" aria-label="Analistas" class="flexrow">${analistas.map(x => `<button type="button" class="tab ${x.id===a.id?'active':''}" data-act="bit-analyst" data-id="${esc2(x.id)}">${esc2(x.name)}</button>`).join('')}</span></div>${addAnalystForm()}</div>${bitAdminBox(a)}</div>` : '';
   let main;
-  if(view==='dia') main = `<div class="panel">${bitExcusaHtml(a)}${dayViewHtml(a)}${apoyoDayHtml(a)}${turnosDayHtml(a)}${casosDayHtml(a)}${creadosDayHtml(a)}</div>`;
+  if(view==='dia') main = `<div class="panel">${bitExcusaHtml(a)}${dayViewHtml(a)}${apoyoDayHtml(a)}${turnosDayHtml(a)}${casosDayHtml(a)}${creadosDayHtml(a)}${bugsCreadosDayHtml(a)}</div>`;
   else if(view==='semana') main = `<div class="panel">${weekViewHtml(a)}${dayCellsTable(a, sum.st, 'semana')}</div>`;
   else main = `<div class="panel"><div class="panel-head"><div><h2>${esc2(monthNavLabel(bit.month))}</h2><p class="hint">Día por día: horas, casos ejecutados y meta · haz clic en un día para abrirlo</p></div></div>${dayCellsTable(a, sum.st, 'mes')}</div>`;
   loadApoyoProjects();
@@ -4506,6 +4516,18 @@ function creadosOf(a, date){
   out.rows.sort((x,y) => y.n - x.n);
   return out;
 }
+function bugsCreadosOf(a, date){
+  const out = {tot:0, rows:[]};
+  if(!a || !a.userId) return out;
+  const u = String(a.userId);
+  azBugs.forEach((d, pid) => {
+    const n = d && d.bugDays && d.bugDays[date] && d.bugDays[date][u]; if(!n) return;
+    const p = projects.find(x => x.id===pid);
+    out.rows.push({p: p || null, pid, name: p ? p.name : (d.pname || 'Proyecto'), n}); out.tot += n;
+  });
+  out.rows.sort((x,y) => y.n - x.n);
+  return out;
+}
 function apoyoEntries(a, date){ const d = getDay(a.id, date); return d && Array.isArray(d.apoyo) ? d.apoyo : []; }
 function apoyoHoras(a, date){ return apoyoEntries(a, date).reduce((s, x) => s + (Number(x.h)||0), 0); }
 
@@ -4568,6 +4590,13 @@ function apoyoDayHtml(a){
     ${detTxt}${rows ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Proyecto</th><th class="num">Horas</th><th>Nota</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : ''}${form}</div>`;
 }
 /* ---- vista del día: casos creados / cargados ---- */
+function bugsCreadosDayHtml(a){
+  if(!a.userId) return '';
+  const b = bugsCreadosOf(a, bit.date);
+  const rows = b.rows.map(r => `<tr><td data-label="Proyecto">${r.p ? `<button type="button" class="namebtn" data-act="open-project" data-id="${esc2(r.pid)}">${esc2(r.name)}</button>` : esc2(r.name)}</td><td class="num" data-label="Bugs creados"><strong>${r.n}</strong></td></tr>`).join('');
+  return `<div class="casosbox"><div class="flexrow" style="justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>Bugs creados en Azure</strong><span class="small">${b.tot ? b.tot + ' en el día' : ''}</span></div>
+    ${rows ? `<div class="tablewrap"><table class="stack"><thead><tr><th>Proyecto asignado</th><th class="num">Bugs creados</th></tr></thead><tbody>${rows}</tbody><tfoot><tr class="totrow"><td><strong>Total</strong></td><td class="num"><strong>${b.tot}</strong></td></tr></tfoot></table></div>` : '<div class="small">No se registraron bugs creados por este analista en Azure este día.</div>'}</div>`;
+}
 function creadosDayHtml(a){
   const cr = creadosOf(a, bit.date);
   if(!a.userId) return '';
@@ -4731,7 +4760,7 @@ async function reqUpload(file){
    ambientes: solo la pestaña Ambientes (marca si fallan o no, ocasional o intermitente; histórico).
    Sin servidor (artifact) no hay sesión: se comporta como administrador. */
 const ROLE_LABELS = {admin:'Administrador', pmo:'PMO', pmo_lider:'PMO líder', analista:'Analista QA', po:'PO', ambientes:'Ambientes', ambientes_dev:'Ambientes DEV'};
-let comentarios = [], roster = null, asigForm = null;
+let comentarios = [], roster = null, asigForm = null, devForm = null;
 const pcomDraft = {};
 function ME(){ return (window.__me && window.__me.user) || null; }
 function ROLE(){ const m = ME(); return m ? m.role : 'admin'; }
@@ -4751,11 +4780,11 @@ function tabAllowed(id){ return tabsForRole().some(t => t[0]===id); }
 function defaultView(){ const r = ROLE(); return r==='po' ? 'po' : (r==='ambientes' || r==='ambientes_dev') ? 'ambientes' : 'tablero'; }
 
 /* Acciones y campos permitidos a los perfiles de solo lectura */
-const RO_ACTS = new Set(['ind-tab','ind-mes','ind-gmes','ind-who','ind-pwho','proj-tab','projq-next','projq-prev','projq-clear','amb-env','bit-open-analyst','bit-team','bit-tview','tab','back','open-project','noop','copy','cert-copy','seg-filter','seg-full','seg-full-close','seg-download','file-dl','report-pdf','az-fg','bit-day','bit-open','bit-shift','bit-today','bit-view','bit-month','bit-analyst','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-notice-close','amb-export','amb-si-ok','amb-si-cancel','pcom-add','pcom-del']);
+const RO_ACTS = new Set(['ind-tab','ind-mes','ind-gmes','ind-who','ind-pwho','proj-tab','projq-next','projq-prev','projq-clear','amb-env','bit-open-analyst','bit-team','bit-tview','tab','back','open-project','noop','copy','cert-copy','seg-filter','seg-full','seg-full-close','seg-download','file-dl','report-pdf','az-fg','bit-day','bit-open','bit-shift','bit-today','bit-view','bit-month','bit-analyst','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-notice-close','amb-export','amb-rep-preset','amb-rep-pdf','amb-rep-xls','amb-si-ok','amb-si-cancel','pcom-add','pcom-del']);
 /* El perfil Ambientes solo gestiona los ambientes de QA */
-const AMB_ACTS = new Set(['tab','noop','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-rec-done','amb-sent','amb-notice-close','amb-export','amb-retry','amb-si-ok','amb-si-cancel']);
-const AMB_FIELDS = new Set(['ambQ','ambEst','ambIssue','ambSiTxt']);
-const RO_FIELDS = new Set(['projQ','ambQ','azfEst','azfPri','az','pcom']);
+const AMB_ACTS = new Set(['tab','noop','amb-tab','amb-solo','amb-copy','amb-copy-asunto','amb-copy-to','amb-rec-done','amb-sent','amb-notice-close','amb-export','amb-rep-preset','amb-rep-pdf','amb-rep-xls','amb-retry','amb-si-ok','amb-si-cancel']);
+const AMB_FIELDS = new Set(['ambQ','ambEst','ambIssue','ambSiTxt','ambRep']);
+const RO_FIELDS = new Set(['projQ','ambQ','ambRep','azfEst','azfPri','az','pcom']);
 const ANALYST_BLOCK = new Set(['create','del-ask','del-yes','del-cancel','bit-add-analyst','asig-save']);
 function roleAllowsAct(act){
   const r = ROLE();
@@ -4841,6 +4870,18 @@ function asigPanel(p){
   return `<div class="panel tight"><div class="small"><strong>Asignación</strong>${asigInline(p)}</div></div>`;
 }
 
+/* ---- desarrollador del proyecto (recibe el correo cuando un bug supera su ANS) ---- */
+const DEV_MAIL_OK = /^[^@\s]+@bancofinandina\.com$/i;
+function devPanel(p){
+  const d = p.desarrollador || {};
+  if(!canEdit()) return d.nombre ? `<div class="panel tight"><div class="small"><strong>Desarrollador</strong> · ${escapeHtml(d.nombre)}</div></div>` : '';
+  const f = devForm && devForm.pid===p.id ? devForm : {nombre:d.nombre||'', correo:d.correo||''};
+  const changed = (f.nombre||'').trim()!==(d.nombre||'') || (f.correo||'').trim().toLowerCase()!==(d.correo||'');
+  return `<div class="panel"><div class="panel-head"><div><h2>Desarrollador</h2><p class="hint">Quién desarrolló este proyecto. Si un bug supera su ANS, el correo de aviso le llega a él, al desarrollador asignado al bug en Azure, al PMO líder y al analista QA.</p></div>
+    <button class="btn btn-sm btn-primary" data-act="dev-save" type="button" ${changed ? '' : 'disabled'}>Guardar desarrollador</button></div>
+    <div class="rowgrid"><div><label class="field-label" for="devNombre">Nombre</label><input type="text" id="devNombre" data-f="dev" data-k="nombre" value="${escapeHtml(f.nombre)}" placeholder="Ej. Juan Pérez" /></div>
+    <div><label class="field-label" for="devCorreo">Correo (@bancofinandina.com)</label><input type="email" id="devCorreo" data-f="dev" data-k="correo" value="${escapeHtml(f.correo)}" placeholder="nombre.apellido@bancofinandina.com" /></div></div></div>`;
+}
 /* ---- comentarios por proyecto (hilo) ---- */
 function comentariosOf(pid){ return comentarios.filter(c => c.projectId===pid).sort((a,b) => String(a.ts||'~').localeCompare(String(b.ts||'~'))); }
 function comentHtml(p){
@@ -4907,6 +4948,17 @@ function roleClick(act, el){
   switch(act){
     case 'pcom-add': pcomAdd(el.dataset.id); return true;
     case 'pcom-del': pcomDel(el.dataset.cid); return true;
+    case 'dev-save': {
+      const p = currentProject(); if(!p || !canEdit()) return true;
+      const f = devForm && devForm.pid===p.id ? devForm : null; if(!f) return true;
+      const nombre = (f.nombre||'').trim().slice(0,120), correo = (f.correo||'').trim().toLowerCase();
+      if(!nombre && !correo){ devForm = null; patchProject(np => { delete np.desarrollador; }).then(() => toast('Desarrollador quitado')); return true; }
+      if(!nombre){ toast('Escribe el nombre del desarrollador.'); return true; }
+      if(!DEV_MAIL_OK.test(correo)){ toast('El correo debe ser una dirección @bancofinandina.com.'); return true; }
+      devForm = null;
+      patchProject(np => { np.desarrollador = {nombre, correo}; }).then(() => toast('Desarrollador guardado'));
+      return true;
+    }
     case 'asig-save': {
       const p = currentProject(); if(!p || !asigForm || asigForm.pid!==p.id) return true;
       const a = asigFromIds(asigForm); if(!a){ toast('Elige el PMO líder, el analista QA y el PO.'); return true; }
@@ -4918,6 +4970,7 @@ function roleClick(act, el){
   return false;
 }
 function roleInput(f, el){
+  if(f==='dev'){ const p = currentProject(); if(p){ const d = p.desarrollador || {}; if(!devForm || devForm.pid!==p.id) devForm = {pid:p.id, nombre:d.nombre||'', correo:d.correo||''}; devForm[el.dataset.k] = el.value; const b = document.querySelector('[data-act=dev-save]'); if(b){ b.disabled = !(devForm.nombre.trim()!==(d.nombre||'') || devForm.correo.trim().toLowerCase()!==(d.correo||'')); } } return true; }
   if(f==='pcom'){ pcomDraft[el.dataset.pid] = el.value; return true; }
   return false;
 }
@@ -5635,6 +5688,9 @@ function ambClick(act, el){
     case 'amb-cfg-defaults': ambCfgDraft = ambDefaults(ambEnv); render(); toast('Valores originales cargados: guarda para aplicarlos.'); break;
     case 'amb-replace': ambReplace = !ambReplace; render(); break;
     case 'amb-export': ambExport(); break;
+    case 'amb-rep-preset': ambRepPreset(el.dataset.k); render(); break;
+    case 'amb-rep-pdf': ambRepPdf(); break;
+    case 'amb-rep-xls': ambRepExcel(); break;
     case 'amb-hsel': if(isAdmin()) ambHistToggle(el.dataset.k); break;
     case 'amb-hsel-sol': if(isAdmin()) ambHistSelSolved(); break;
     case 'amb-hsel-none': ambHistSel = new Set(); ambHistDel = null; render(); break;
@@ -5657,6 +5713,8 @@ function ambInput(f, el){
 function ambChange(f, el){
   switch(f){
     case 'ambEst': ambSetEstado(el.dataset.h, el.dataset.r, el.value); break;
+    case 'ambRep': { const k = el.dataset.k; if(k==='desde' || k==='hasta'){ if(/^\d{4}-\d{2}-\d{2}$/.test(el.value)) ambRep[k] = el.value; } else if(k==='gran') ambRep.gran = el.value; render(); break; }
+    case 'ambAnsLab': if(ambCfgDraft){ ambCfgSet('ans.laboral', el.value==='1'); render(); } break;
     case 'ambIssue': ambSetIssue(el.dataset.k, el.value); break;
     case 'ambPyAlc': { const st = ambPyState(el.dataset.s), it = st && st.proy.find(x => x.key===el.dataset.key); if(it) it.alcance = el.value==='parcial' ? 'parcial' : 'total'; break; }
     case 'ambAfAlc': ambAfectadosCall({recId:el.dataset.rec, accion:'alcance', key:el.dataset.key, alcance:el.value}, 'Alcance actualizado.'); break;
@@ -5908,6 +5966,247 @@ function ambHistAdminBar(){
     <div class="flexrow" style="margin-top:8px;gap:8px;"><button class="btn btn-sm" data-act="amb-hdel-ok" type="button" style="border-color:var(--critical);color:var(--critical);">Sí, borrar</button><button class="btn btn-sm btn-ghost" data-act="amb-hdel-cancel" type="button">Cancelar</button></div></div>`;
   return `<div class="flexrow" style="margin:0 0 12px;gap:8px;align-items:center;flex-wrap:wrap;"><button class="btn btn-sm" data-act="amb-hsel-sol" type="button" ${ambBusy ? 'disabled' : ''}>Seleccionar solucionados</button>${n ? `<button class="btn btn-sm btn-ghost" data-act="amb-hsel-none" type="button">Quitar selección</button><button class="btn btn-sm" data-act="amb-hdel" type="button" style="border-color:var(--critical);color:var(--critical);" ${ambBusy ? 'disabled' : ''}>🗑 Borrar seleccionados (${n})</button>` : ''}<span class="small">Solo el administrador puede borrar. Un incidente se borra completo (falla + cierre) y los abiertos no se pueden borrar.</span></div>`;
 }
+/* ---------- Informe de ambientes por fechas (PDF + Excel) ---------- */
+let ambRep = { desde:'', hasta:'', gran:'auto', busy:false };
+function ambRepRange(){
+  if(!ambRep.hasta) ambRep.hasta = ymd(new Date());
+  if(!ambRep.desde) ambRep.desde = ymd(addDays(new Date(), -29));
+  return ambRep.desde <= ambRep.hasta ? {d: ambRep.desde, h: ambRep.hasta} : {d: ambRep.hasta, h: ambRep.desde};
+}
+function ambRepPreset(k){
+  const t = new Date(), y = t.getFullYear(), m = t.getMonth();
+  if(k==='30'){ ambRep.desde = ymd(addDays(t, -29)); ambRep.hasta = ymd(t); }
+  else if(k==='mes'){ ambRep.desde = ymd(new Date(y, m, 1)); ambRep.hasta = ymd(t); }
+  else if(k==='mesant'){ ambRep.desde = ymd(new Date(y, m-1, 1)); ambRep.hasta = ymd(new Date(y, m, 0)); }
+  else if(k==='90'){ ambRep.desde = ymd(addDays(t, -89)); ambRep.hasta = ymd(t); }
+  else if(k==='anio'){ ambRep.desde = ymd(new Date(y, 0, 1)); ambRep.hasta = ymd(t); }
+  else if(k==='todo'){
+    const f = ambHist.map(r => r.fecha).filter(Boolean).sort()[0];
+    ambRep.desde = f ? ymd(new Date(f)) : ymd(addDays(t, -29)); ambRep.hasta = ymd(t);
+  }
+}
+function ambRepGran(r){
+  if(ambRep.gran && ambRep.gran!=='auto') return ambRep.gran;
+  const dias = diffDays(r.d, r.h) + 1;
+  return dias <= 31 ? 'dia' : dias <= 140 ? 'semana' : 'mes';
+}
+const AMB_GRAN_NAME = {dia:'día', semana:'semana', mes:'mes'};
+function ambHfmt(h){ if(h==null || isNaN(h)) return '—'; return h < 1 ? Math.round(h*60) + ' min' : (Math.round(h*10)/10) + ' h'; }
+function ambRepBucket(iso, gran){
+  const d = parseYmd(ymd(new Date(iso)));
+  if(gran==='dia') return ymd(d);
+  if(gran==='semana') return ymd(startOfWeek(d));
+  return ymd(d).slice(0, 7);
+}
+function ambRepBucketLabel(k, gran){
+  if(gran==='mes') return monthNavLabel(k).slice(0, 3).toLowerCase() + ' ' + k.slice(0, 4);
+  const s = fmtYmd(k, {day:'2-digit', month:'short'});
+  return gran==='semana' ? 'Sem. ' + s : s;
+}
+function ambRepBuckets(r, gran){
+  const out = []; let cur = parseYmd(r.d); const end = parseYmd(r.h);
+  for(let i = 0; i < 800 && cur <= end; i++){
+    const k = ambRepBucket(cur.toISOString(), gran); if(!out.length || out[out.length-1] !== k) out.push(k);
+    cur = addDays(cur, 1);
+  }
+  return out;
+}
+function ambRepData(){
+  const r = ambRepRange(), gran = ambRepGran(r), now = new Date(), ans = (ambCfg && ambCfg.ans) || {horas:24, laboral:true, inicio:8, fin:17}, meta = ans.horas;
+  const objPct = (ansCfg && ansCfg.objetivoPct) || 90;
+  const pairs = ambPair(ambHist);
+  const mk = x => {
+    const ini = new Date(x.fecha), abierto = x.estado==='Abierto', fin = x.cierre ? new Date(x.cierre) : now;
+    const hAns = hoursBetween(ini, fin, ans), hCal = Math.max(0, (fin - ini) / 36e5), dw = ini.getDay(), hr = ini.getHours() + ini.getMinutes()/60;
+    return { id:x.id, hoja:x.hoja, hojaId:x.hojaId, detalle:x.detalle, descError:x.descError || '', fecha:x.fecha, cierre:x.cierre || '', abierto, estado: abierto ? 'Abierto' : 'Solucionado',
+      hAns, hCal, meta, cumple: hAns <= meta, venc: abierto && hAns > meta, issue:x.issue || '', issueUrl: x.issue ? (x.issueUrl || ambIssueUrl(ambCfg, x.issue)) : '',
+      asignado: ambAsignado(ambCfg, x.hoja) || 'Sin responsable', afect: Array.isArray(x.afectados) ? x.afectados : [],
+      fuera: ans.laboral ? (dw===0 || dw===6 || hr < ans.inicio || hr >= ans.fin) : false };
+  };
+  const todas = pairs.filter(x => ambIsSI(x.falla) && x.fecha && !isNaN(Date.parse(x.fecha))).map(mk);
+  const ev = todas.filter(x => { const k = ymd(new Date(x.fecha)); return k >= r.d && k <= r.h; }).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  const abiertas = todas.filter(x => x.abierto).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  const sol = ev.filter(x => !x.abierto), base = sol.length + ev.filter(x => x.venc).length;
+  const prom = sol.length ? sol.reduce((s, x) => s + x.hAns, 0) / sol.length : null;
+  const sorted = sol.map(x => x.hAns).sort((a, b) => a - b), med = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length-1)/2] : (sorted[sorted.length/2-1] + sorted[sorted.length/2]) / 2) : null;
+  const cumplen = sol.filter(x => x.cumple).length, pct = base ? cumplen / base * 100 : null;
+  /* tendencia por período */
+  const keys = ambRepBuckets(r, gran), tr = {}; keys.forEach(k => { tr[k] = {k, label: ambRepBucketLabel(k, gran), n:0, sol:0, fuera:0, hs:0}; });
+  ev.forEach(x => { const b = tr[ambRepBucket(x.fecha, gran)]; if(!b) return; b.n++; if(!x.abierto){ b.sol++; b.hs += x.hAns; if(!x.cumple) b.fuera++; } else if(x.venc) b.fuera++; });
+  const tendencia = keys.map(k => Object.assign(tr[k], {prom: tr[k].sol ? tr[k].hs / tr[k].sol : null}));
+  /* por servicio, recurrentes, responsables, proyectos */
+  const grp = (arr, f) => { const m = new Map(); arr.forEach(x => { const k = f(x); if(!m.has(k)) m.set(k, []); m.get(k).push(x); }); return m; };
+  const stat = list => { const s = list.filter(x => !x.abierto); return { n:list.length, ab:list.filter(x => x.abierto).length, venc:list.filter(x => x.venc).length, prom: s.length ? s.reduce((t, x) => t + x.hAns, 0) / s.length : null,
+    fuera: s.filter(x => !x.cumple).length + list.filter(x => x.venc).length, pct: (s.length + list.filter(x => x.venc).length) ? s.filter(x => x.cumple).length / (s.length + list.filter(x => x.venc).length) * 100 : null }; };
+  const porServicio = Array.from(grp(ev, x => x.hoja)).map(([k, l]) => Object.assign({hoja:k}, stat(l))).sort((a, b) => b.n - a.n);
+  const recurrentes = Array.from(grp(ev, x => x.hoja + '|' + x.detalle)).map(([k, l]) => { const s = stat(l), ult = l[l.length-1], ab = l.find(x => x.abierto);
+    return Object.assign({hoja:l[0].hoja, detalle:l[0].detalle, primera:l[0].fecha, ultima:ult.fecha, desde: ab ? ab.fecha : '', porPeriodo: keys.map(kk => l.filter(x => ambRepBucket(x.fecha, gran)===kk).length)}, s); }).sort((a, b) => b.n - a.n || String(b.ultima).localeCompare(String(a.ultima)));
+  const porResp = Array.from(grp(ev, x => x.asignado)).map(([k, l]) => Object.assign({resp:k, hojas:Array.from(new Set(l.map(x => x.hoja))).join(', ')}, stat(l))).sort((a, b) => b.n - a.n);
+  const pm = new Map();
+  ev.forEach(x => x.afect.forEach(a => { const k = a.projectId || a.key || a.nombre; if(!pm.has(k)) pm.set(k, {nombre:a.nombre || k, n:0, total:0, parcial:0, h:0, issues:new Set(), abiertas:0}); const o = pm.get(k); o.n++; if(a.alcance==='parcial') o.parcial++; else o.total++; o.h += x.hCal; if(x.issue) o.issues.add(x.issue); if(x.abierto) o.abiertas++; }));
+  const proyectos = Array.from(pm.values()).map(o => Object.assign(o, {issues:Array.from(o.issues)})).sort((a, b) => b.n - a.n || b.h - a.h);
+  const sinIssue = ev.filter(x => !x.issue).length, fuera = ev.filter(x => x.fuera).length;
+  const D = { r, gran, ans, meta, objPct, now, ev, abiertas, sol, prom, med, pct, base, tendencia, keys, porServicio, recurrentes, porResp, proyectos, sinIssue, fuera,
+    totalFallas: ev.length, venc: ev.filter(x => x.venc).length, servicios: porServicio.length, pTotal: proyectos.filter(p => p.total > 0).length };
+  D.ins = ambRepInsights(D);
+  return D;
+}
+function ambRepInsights(D){
+  const ob = [], ac = [], f1 = v => (Math.round(v*10)/10).toString().replace('.', ','), pc = v => Math.round(v) + '%';
+  const meta = D.meta, jorn = D.ans.laboral ? ' hábiles' : '';
+  if(!D.totalFallas){ ob.push({t:'Mantener el ambiente estable', d:'No se registraron fallas en el período. Conserva el monitoreo y el registro de cada falla para sostener el resultado.'}); return {ob, ac}; }
+  if(D.pct!=null && D.pct < D.objPct) ob.push({t:'Subir el cumplimiento del ANS de ' + pc(D.pct) + ' a ' + pc(D.objPct) + ' o más', d:'Solo ' + D.sol.filter(x => x.cumple).length + ' de ' + D.base + ' fallas medidas (solucionadas o ya vencidas) cumplieron la meta de ' + meta + ' h' + jorn + '.'});
+  if(D.prom!=null && D.prom > meta) ob.push({t:'Bajar el tiempo promedio de solución de ' + f1(D.prom) + ' h a ' + meta + ' h' + jorn, d:'La mediana fue ' + f1(D.med) + ' h; el tiempo máximo ' + f1(Math.max.apply(null, D.sol.map(x => x.hAns))) + ' h.'});
+  if(D.abiertas.length){ const o = D.abiertas[0]; ob.push({t: D.abiertas.length===1 ? 'Cerrar la falla que sigue activa' : 'Cerrar las ' + D.abiertas.length + ' fallas que siguen activas', d:'La más antigua es «' + o.hoja + ' - ' + o.detalle + '», activa desde ' + fmtDateTime(o.fecha) + ' (' + f1(o.hAns) + ' h' + jorn + (o.venc ? ', ya superó la meta' : '') + ').'}); }
+  const top = D.porServicio[0]; if(top && top.n >= 2 && top.n / D.totalFallas >= 0.3) ob.push({t:'Reducir la recurrencia de «' + top.hoja + '»', d:'Concentra ' + top.n + ' de ' + D.totalFallas + ' fallas (' + pc(top.n / D.totalFallas * 100) + ').'});
+  const rec = D.recurrentes.filter(x => x.n >= 3); if(rec.length) ob.push({t:'Eliminar la causa de las fallas que se repiten', d:rec.slice(0, 3).map(x => '«' + x.hoja + ' - ' + x.detalle + '» (' + x.n + ' veces)').join('; ') + '.'});
+  if(D.sinIssue) ob.push({t:'Registrar el 100% de las fallas con Issue en Azure DevOps', d:D.sinIssue + ' de ' + D.totalFallas + ' fallas no tienen Issue: sin él no hay trazabilidad ni responsable de seguimiento.'});
+  if(D.proyectos.length) ob.push({t:'Reducir el impacto en proyectos de QA', d:D.proyectos.length + (D.proyectos.length===1 ? ' proyecto afectado' : ' proyectos afectados') + (D.pTotal ? ', ' + D.pTotal + ' con congelamiento total' : '') + '; ' + f1(D.proyectos.reduce((s, p) => s + p.h, 0)) + ' h de calendario acumuladas de afectación.'});
+  if(D.venc || (D.pct!=null && D.pct < D.objPct)){
+    ac.push({t:'Escalar antes de que venza la meta', d:'Avisar al responsable y a su líder al 50% y 80% de la meta (' + f1(meta*0.5) + ' h y ' + f1(meta*0.8) + ' h' + jorn + '), y no solo cuando el incidente ya está vencido.'});
+    const hr = (ambCfg && ambCfg.horasRecordatorio) || 24;
+    if(hr >= meta) ac.push({t:'Acortar el recordatorio automático', d:'Hoy se reenvía cada ' + hr + ' h, igual o mayor que la meta de ' + meta + ' h: el aviso llega cuando la falla ya está vencida. Configúralo en ' + f1(Math.max(1, meta / 2)) + ' h o menos (Configuración de Ambientes).'});
+  }
+  if(D.fuera && D.ans.laboral && D.fuera / D.totalFallas >= 0.25) ac.push({t:'Cubrir las fallas que ocurren fuera de jornada', d:D.fuera + ' de ' + D.totalFallas + ' fallas (' + pc(D.fuera / D.totalFallas * 100) + ') se detectaron fuera de ' + D.ans.inicio + ':00–' + D.ans.fin + ':00 o en fin de semana, cuando el reloj del ANS no corre. Define guardia o canal de atención para esos casos.'});
+  const w = D.porResp.filter(x => x.venc + (x.fuera - x.venc) > 0).sort((a, b) => b.fuera - a.fuera)[0];
+  if(w && w.fuera >= 2 && D.porResp.length > 1 && w.fuera / Math.max(1, D.porResp.reduce((s, x) => s + x.fuera, 0)) >= 0.5) ac.push({t:'Definir un suplente para «' + w.resp + '»', d:'Concentra ' + w.fuera + ' falla(s) fuera de meta (' + w.hojas + '). Un segundo responsable evita cuellos de botella.'});
+  if(D.sinIssue) ac.push({t:'Crear el Issue al abrir la falla', d:'Usar siempre el botón de Issue de la falla: el Issue deja responsable, estado y fecha, y permite medir y cobrar el tiempo de respuesta.'});
+  if(rec.length) ac.push({t:'Pedir análisis de causa raíz (RCA)', d:'Para las fallas repetidas, acordar con el dueño del servicio una corrección definitiva y una prueba posterior a cada despliegue.'});
+  if(D.proyectos.length) ac.push({t:'Atender primero las fallas que congelan proyectos', d:'Priorizar las fallas con alcance total: cada hora abierta detiene proyectos en pruebas y retrasa las entregas.'});
+  if(D.med!=null && D.med > meta * 2 && D.sol.length >= 5) ac.push({t:'Revisar si la meta es realista', d:'La mediana (' + f1(D.med) + ' h) duplica la meta de ' + meta + ' h. Acuerda con los equipos de infraestructura una meta alcanzable o los recursos para cumplirla.'});
+  ac.push({t:'Revisar este informe cada semana con los responsables', d:'Un seguimiento corto por servicio mantiene visibles las fallas activas y sus compromisos.'});
+  return {ob, ac};
+}
+/* ---- Excel ---- */
+function ambRepSheets(D){
+  const env = ambEnvName(), r = D.r, ant = x => x.abierto ? 'Abierto' : (x.cumple ? 'Cumple' : 'Incumple'), n1 = v => v==null ? '' : Math.round(v*10)/10;
+  const resumen = [['Informe de Ambientes ' + env], ['Período', fmtYmd(r.d, {day:'numeric', month:'long', year:'numeric'}) + ' al ' + fmtYmd(r.h, {day:'numeric', month:'long', year:'numeric'})], ['Agrupado por', AMB_GRAN_NAME[D.gran]], ['Meta ANS de solución (h' + (D.ans.laboral ? ' hábiles ' + D.ans.inicio + ':00-' + D.ans.fin + ':00' : ' corridas') + ')', D.meta], ['Generado', fmtDateTime(D.now.toISOString())], [],
+    ['Indicador', 'Valor'], ['Fallas en el período', D.totalFallas], ['Solucionadas', D.sol.length], ['Abiertas del período', D.ev.filter(x => x.abierto).length], ['Activas hoy (de cualquier fecha)', D.abiertas.length], ['Cumplimiento ANS (%)', D.pct==null ? '' : Math.round(D.pct*10)/10], ['Objetivo de cumplimiento (%)', D.objPct],
+    ['Tiempo promedio de solución (h)', n1(D.prom)], ['Mediana (h)', n1(D.med)], ['Servicios con falla', D.servicios], ['Proyectos afectados', D.proyectos.length], ['Con congelamiento total', D.pTotal], ['Fallas sin Issue', D.sinIssue], ['Fallas fuera de jornada', D.fuera]];
+  const tendencia = [['Período', 'Fallas', 'Solucionadas', 'Fuera de meta', 'Tiempo promedio (h)']].concat(D.tendencia.map(b => [b.label, b.n, b.sol, b.fuera, n1(b.prom)]));
+  const detalle = [['Fecha de apertura', 'Servicio', 'Detalle', 'Descripción del error', 'Issue', 'Enlace del Issue', 'Responsable asignado', 'Cierre', 'Horas ' + (D.ans.laboral ? 'hábiles' : 'corridas'), 'Horas calendario', 'Meta (h)', 'ANS', 'Estado', 'Proyectos afectados', 'Fuera de jornada']]
+    .concat(D.ev.map(x => [fmtDateTime(x.fecha), x.hoja, x.detalle, x.descError, x.issue, x.issueUrl, x.asignado, x.cierre ? fmtDateTime(x.cierre) : '', n1(x.hAns), n1(x.hCal), x.meta, ant(x), x.estado, x.afect.map(a => a.nombre + (a.alcance==='parcial' ? ' (parcial)' : ' (total)')).join('; '), x.fuera ? 'Sí' : '']));
+  const servicio = [['Servicio', 'Fallas', 'Abiertas', 'Fuera de meta', 'Cumplimiento (%)', 'Tiempo promedio (h)']].concat(D.porServicio.map(s => [s.hoja, s.n, s.ab, s.fuera, s.pct==null ? '' : Math.round(s.pct), n1(s.prom)]));
+  const recur = [['Servicio', 'Detalle', 'Veces que falló', 'Primera vez', 'Última vez', 'Activa desde', 'Tiempo promedio (h)', 'Fuera de meta'].concat(D.keys.map(k => ambRepBucketLabel(k, D.gran)))].concat(D.recurrentes.map(x => [x.hoja, x.detalle, x.n, fmtDateTime(x.primera), fmtDateTime(x.ultima), x.desde ? fmtDateTime(x.desde) : '', n1(x.prom), x.fuera].concat(x.porPeriodo)));
+  const resp = [['Responsable', 'Servicios', 'Fallas', 'Abiertas', 'Fuera de meta', 'Cumplimiento (%)', 'Tiempo promedio (h)']].concat(D.porResp.map(x => [x.resp, x.hojas, x.n, x.ab, x.fuera, x.pct==null ? '' : Math.round(x.pct), n1(x.prom)]));
+  const proy = [['Proyecto', 'Fallas que lo afectaron', 'Con alcance total', 'Con alcance parcial', 'Horas de calendario de afectación', 'Fallas abiertas', 'Issues']].concat(D.proyectos.map(p => [p.nombre, p.n, p.total, p.parcial, n1(p.h), p.abiertas, p.issues.join(', ')]));
+  const abiertas = [['Servicio', 'Detalle', 'Activa desde', 'Horas ' + (D.ans.laboral ? 'hábiles' : 'corridas'), 'Horas calendario', 'Meta (h)', 'Estado frente al ANS', 'Issue', 'Responsable asignado']].concat(D.abiertas.map(x => [x.hoja, x.detalle, fmtDateTime(x.fecha), n1(x.hAns), n1(x.hCal), x.meta, x.venc ? 'Vencida' : 'En curso', x.issue, x.asignado]));
+  const obj = [['Tipo', 'Qué hacer', 'Detalle']].concat(D.ins.ob.map(o => ['Objetivo a mejorar', o.t, o.d])).concat(D.ins.ac.map(o => ['Qué arreglar para que nos solventen a tiempo', o.t, o.d]));
+  return [['Resumen', resumen], ['Objetivos y acciones', obj], ['Por ' + AMB_GRAN_NAME[D.gran], tendencia], ['Detalle de fallas', detalle], ['Por servicio', servicio], ['Recurrentes', recur], ['Por responsable', resp], ['Proyectos afectados', proy], ['Activas hoy', abiertas]];
+}
+async function ambRepSave(f){
+  if(!dlNS){ toast('La descarga no está disponible en esta vista.'); return; }
+  try{ await dlNS.save(f); toast('Descarga lista: ' + f.filename); }
+  catch(err){ const c = err && err.code; toast(c==='declined' ? 'Descarga cancelada.' : c==='rate_limited' ? 'Espera un momento y vuelve a intentarlo.' : 'No se pudo descargar el archivo.'); }
+}
+function ambRepBase(D){ return 'Informe_Ambientes_' + ambEnvName() + '_' + D.r.d + '_a_' + D.r.h; }
+async function ambRepExcel(){
+  const D = ambRepData(), sheets = ambRepSheets(D);
+  let f;
+  if(window.XLSX && window.XLSX.utils){
+    const X = window.XLSX, wb = X.utils.book_new();
+    sheets.forEach(([name, rows]) => {
+      const ws = X.utils.aoa_to_sheet(rows), w = rows.reduce((m, r) => { r.forEach((c, i) => { m[i] = Math.min(60, Math.max(m[i] || 8, String(c==null ? '' : c).length + 2)); }); return m; }, []);
+      ws['!cols'] = w.map(x => ({wch:x})); X.utils.book_append_sheet(wb, ws, String(name).slice(0, 31));
+    });
+    f = { filename: ambRepBase(D) + '.xlsx', data: new Uint8Array(X.write(wb, {type:'array', bookType:'xlsx'})) };
+  } else f = { filename: ambRepBase(D) + '.csv', data: '﻿' + toCsv(sheets[3][1], ';') };
+  await ambRepSave(f);
+}
+/* ---- PDF ---- */
+function ambRepBuildPdf(JsPDF, D){
+  const doc = new JsPDF({unit:'mm', format:'a4', compress:true}), PW = 210, PH = 297, M = 14, CW = PW - 2*M, BOTTOM = PH - 16;
+  let y = 0;
+  const setFill = c => doc.setFillColor(c), setDraw = c => doc.setDrawColor(c), setInk = c => doc.setTextColor(c), font = (sz, st) => { doc.setFont('helvetica', st || 'normal'); doc.setFontSize(sz); };
+  const wrap = (t, w) => doc.splitTextToSize(pdfT(t), w), ensure = h => { if(y + h > BOTTOM){ doc.addPage(); y = M + 2; } };
+  const env = ambEnvName(), dl = s => fmtYmd(s, {day:'numeric', month:'long', year:'numeric'}), jorn = D.ans.laboral ? 'h hábiles' : 'h';
+  /* encabezado */
+  setFill(PC.navy); doc.rect(0, 0, PW, 34, 'F'); setFill(PC.blue); doc.rect(0, 34, PW, 1.6, 'F');
+  font(19, 'bold'); setInk(PC.white); doc.text(pdfT('Informe de Ambientes ' + env), M, 15);
+  font(10); doc.text(pdfT('Período: ' + dl(D.r.d) + ' al ' + dl(D.r.h)), M, 22);
+  font(8.5); doc.text(pdfT('Meta ANS de solución: ' + D.meta + ' ' + jorn + (D.ans.laboral ? ' (' + D.ans.inicio + ':00 a ' + D.ans.fin + ':00, lun-vie)' : '') + '  |  Agrupado por ' + AMB_GRAN_NAME[D.gran] + '  |  Generado ' + fmtDateTime(D.now.toISOString())), M, 28.5);
+  y = 42;
+  const section = (title, sub, need) => { ensure(need || 40); y += 4; setFill(PC.blue); doc.roundedRect(M, y - 4.4, 1.8, 6.8, 0.9, 0.9, 'F'); font(12.5, 'bold'); setInk(PC.navy); doc.text(pdfT(title), M + 5, y + 0.8); y += 5;
+    if(sub){ font(8.3); setInk(PC.mute); const ls = wrap(sub, CW - 5); doc.text(ls, M + 5, y); y += ls.length * 3.9; } y += 2; };
+  const kpi = (x, w, label, value, color, sub) => { setFill(PC.white); setDraw(PC.line); doc.setLineWidth(0.3); doc.roundedRect(x, y, w, 25, 2.5, 2.5, 'FD'); setFill(color); doc.roundedRect(x, y, w, 2.2, 1.1, 1.1, 'F'); doc.rect(x, y + 1.1, w, 1.1, 'F');
+    font(7.2, 'bold'); setInk(PC.mute); doc.text(pdfT(label).toUpperCase(), x + w/2, y + 8, {align:'center'}); font(String(value).length > 7 ? 14 : 20, 'bold'); setInk(color); doc.text(pdfT(String(value)), x + w/2, y + 16.5, {align:'center'});
+    if(sub){ font(7.2); setInk(PC.mute); doc.text(wrap(sub, w - 5).slice(0, 2), x + w/2, y + 21, {align:'center', lineHeightFactor:1.2}); } };
+  const kpiRow = items => { const g = 3, w = (CW - g*(items.length-1)) / items.length; ensure(29); items.forEach((it, i) => kpi(M + i*(w+g), w, it[0], it[1], it[2], it[3])); y += 28; };
+  const para = (t, o) => { o = o || {}; font(o.size || 9.2, o.bold ? 'bold' : 'normal'); setInk(o.color || PC.ink); const ls = wrap(t, CW - (o.ind || 0)); ensure(ls.length * 4.3 + 2); doc.text(ls, M + (o.ind || 0), y + 3, {lineHeightFactor:1.3}); y += ls.length * 4.3 + 2; };
+  const items = (list, color) => list.forEach(it => { font(9.2, 'bold'); const t = wrap(it.t, CW - 7); font(8.6); const d = wrap(it.d, CW - 7); ensure(t.length * 4.4 + d.length * 4.1 + 3);
+    setFill(color); doc.circle(M + 1.6, y + 2.6, 0.9, 'F'); font(9.2, 'bold'); setInk(PC.ink); doc.text(t, M + 5, y + 3.4); y += t.length * 4.4; font(8.6); setInk(PC.mute); doc.text(d, M + 5, y + 3, {lineHeightFactor:1.25}); y += d.length * 4.1 + 2.2; });
+  const table = (cols, rows, opt) => { opt = opt || {}; const pad = 1.6, fs = opt.fs || 7.6, lh = fs * 0.44, tot = cols.reduce((s, c) => s + c.w, 0), k = CW / tot; cols = cols.map(c => Object.assign({}, c, {w: c.w * k}));
+    const header = () => { ensure(10); setFill(PC.navy); doc.rect(M, y, CW, 6.6, 'F'); font(7.4, 'bold'); setInk(PC.white); let x = M; cols.forEach(c => { doc.text(pdfT(c.h), c.align==='right' ? x + c.w - pad : x + pad, y + 4.4, {align:c.align||'left'}); x += c.w; }); y += 6.6; };
+    header();
+    if(!rows.length){ font(8.3); setInk(PC.mute); doc.text('Sin datos en este período.', M + pad, y + 5); y += 8; return; }
+    rows.forEach((r, ri) => { font(fs); const cells = r.map((c, i) => { const o = (c && typeof c==='object') ? c : {t:c}; return Object.assign({}, o, {lines: wrap(o.t==null ? '' : String(o.t), cols[i].w - 2*pad)}); });
+      const h = Math.max(6, Math.max.apply(null, cells.map(c => c.lines.length)) * lh * 1.3 + 3); if(y + h > BOTTOM){ doc.addPage(); y = M + 2; header(); }
+      if(ri % 2) { setFill(PC.bg); doc.rect(M, y, CW, h, 'F'); }
+      let x = M; cells.forEach((c, i) => { font(fs, c.bold ? 'bold' : 'normal'); setInk(c.color || PC.ink); doc.text(c.lines, cols[i].align==='right' ? x + cols[i].w - pad : x + pad, y + 4.2, {align:cols[i].align||'left', lineHeightFactor:1.25}); x += cols[i].w; });
+      setDraw(PC.line); doc.setLineWidth(0.12); doc.line(M, y + h, M + CW, y + h); y += h; });
+    y += 3; };
+  const f1 = v => v==null ? '-' : String(Math.round(v*10)/10).replace('.', ','), pcs = v => v==null ? '-' : Math.round(v) + '%', st = x => x.abierto ? {t: x.venc ? 'Vencida' : 'En curso', color: x.venc ? PC.bad : PC.warn, bold:true} : {t: x.cumple ? 'Cumple' : 'Incumple', color: x.cumple ? PC.good : PC.bad, bold:true};
+  /* resumen */
+  section('Resumen del período', null, 60);
+  const pctColor = D.pct==null ? PC.mute : D.pct >= D.objPct ? PC.good : D.pct >= D.objPct - 15 ? PC.warn : PC.bad;
+  kpiRow([['Fallas', D.totalFallas, PC.navy, D.servicios + ' servicio(s)'], ['Solucionadas', D.sol.length, PC.good, ''], ['Activas hoy', D.abiertas.length, D.abiertas.length ? PC.bad : PC.good, D.venc ? D.venc + ' ya vencida(s)' : ''], ['Cumple ANS', pcs(D.pct), pctColor, 'objetivo ' + D.objPct + '%']]);
+  kpiRow([['Promedio de solución', D.prom==null ? '-' : f1(D.prom) + ' h', D.prom!=null && D.prom > D.meta ? PC.bad : PC.good, 'meta ' + D.meta + ' ' + jorn], ['Mediana', D.med==null ? '-' : f1(D.med) + ' h', PC.blue, ''], ['Proyectos afectados', D.proyectos.length, D.proyectos.length ? PC.orange : PC.good, D.pTotal ? D.pTotal + ' con congelamiento total' : ''], ['Sin Issue', D.sinIssue, D.sinIssue ? PC.orange : PC.good, 'de ' + D.totalFallas]]);
+  /* objetivos y acciones */
+  section('Objetivos que debemos mejorar', 'Calculados con los datos del período frente a la meta de ' + D.meta + ' ' + jorn + ' y el objetivo de ' + D.objPct + '%.', 36);
+  if(D.ins.ob.length) items(D.ins.ob, PC.orange); else para('Sin hallazgos: el ambiente cumplió la meta.');
+  section('Qué se puede arreglar para que nos solventen a tiempo', 'Acciones sugeridas según el comportamiento observado.', 36);
+  items(D.ins.ac, PC.blue);
+  /* tendencia */
+  section('Cuántas veces falló, por ' + AMB_GRAN_NAME[D.gran], 'Cada barra es el total de fallas abiertas en el ' + AMB_GRAN_NAME[D.gran] + '; en rojo, las que quedaron fuera de la meta.', 70);
+  const tb = D.tendencia, mx = Math.max(1, ...tb.map(b => b.n)), bh = 34, bw = Math.min(14, (CW - 8) / Math.max(1, tb.length)); ensure(bh + 16);
+  const showN = Math.max(1, Math.ceil(tb.length / 14));
+  tb.forEach((b, i) => { const x = M + 4 + i * ((CW - 8) / tb.length) + ((CW - 8) / tb.length - bw) / 2, hh = bh * b.n / mx; setFill(PC.bg); doc.rect(x, y, bw, bh, 'F');
+    if(b.n){ setFill(PC.blue); doc.rect(x, y + bh - hh, bw, hh, 'F'); if(b.fuera){ setFill(PC.bad); doc.rect(x, y + bh - hh, bw, hh * b.fuera / b.n, 'F'); } font(7.5, 'bold'); setInk(PC.ink); doc.text(String(b.n), x + bw/2, y + bh - hh - 1, {align:'center'}); }
+    if(i % showN === 0){ font(6.6); setInk(PC.mute); doc.text(pdfT(b.label), x + bw/2, y + bh + 4, {align:'center'}); } });
+  y += bh + 9;
+  table([{h:'Período', w:26}, {h:'Fallas', w:12, align:'right'}, {h:'Solucionadas', w:18, align:'right'}, {h:'Fuera de meta', w:18, align:'right'}, {h:'Promedio (h)', w:18, align:'right'}], tb.filter(b => b.n).map(b => [b.label, String(b.n), String(b.sol), String(b.fuera), f1(b.prom)]));
+  /* activas */
+  section('Incidentes activos hoy y desde cuándo', 'Fallas todavía sin solucionar, de cualquier fecha.', 30);
+  table([{h:'Servicio', w:20}, {h:'Detalle', w:34}, {h:'Activa desde', w:24}, {h:'Horas', w:12, align:'right'}, {h:'Meta', w:9, align:'right'}, {h:'ANS', w:14}, {h:'Issue', w:12}, {h:'Responsable', w:28}], D.abiertas.map(x => [x.hoja, x.detalle, fmtDateTime(x.fecha), f1(x.hAns), String(x.meta), st(x), x.issue ? '#' + x.issue : '-', x.asignado]));
+  /* servicios */
+  section('Fallas por servicio', null, 40);
+  table([{h:'Servicio', w:30}, {h:'Fallas', w:10, align:'right'}, {h:'Abiertas', w:12, align:'right'}, {h:'Fuera de meta', w:16, align:'right'}, {h:'Cumple', w:12, align:'right'}, {h:'Promedio (h)', w:16, align:'right'}], D.porServicio.map(s => [s.hoja, String(s.n), String(s.ab), String(s.fuera), pcs(s.pct), f1(s.prom)]));
+  section('Fallas que se repiten', 'Mismo servicio y detalle con más de una falla en el período.', 36);
+  table([{h:'Servicio', w:20}, {h:'Detalle', w:36}, {h:'Veces', w:9, align:'right'}, {h:'Primera', w:22}, {h:'Última', w:22}, {h:'Estado', w:26}], D.recurrentes.filter(x => x.n >= 2).slice(0, 15).map(x => [x.hoja, x.detalle, String(x.n), fmtDateTime(x.primera), fmtDateTime(x.ultima), x.desde ? {t:'Activa desde ' + fmtDateTime(x.desde), color:PC.bad, bold:true} : 'Solucionada']));
+  /* responsables */
+  section('Asignación y tiempo de respuesta por responsable', null, 36);
+  table([{h:'Responsable', w:34}, {h:'Servicios', w:26}, {h:'Fallas', w:9, align:'right'}, {h:'Fuera de meta', w:15, align:'right'}, {h:'Cumple', w:11, align:'right'}, {h:'Promedio (h)', w:14, align:'right'}], D.porResp.map(x => [x.resp, x.hojas, String(x.n), String(x.fuera), pcs(x.pct), f1(x.prom)]));
+  section('Proyectos afectados', 'Proyectos marcados como afectados (congelamiento total o parcial) por las fallas del período.', 36);
+  table([{h:'Proyecto', w:44}, {h:'Fallas', w:9, align:'right'}, {h:'Total', w:9, align:'right'}, {h:'Parcial', w:10, align:'right'}, {h:'Horas', w:11, align:'right'}, {h:'Issues', w:30}], D.proyectos.map(p => [p.nombre, String(p.n), String(p.total), String(p.parcial), f1(p.h), p.issues.map(i => '#' + i).join(', ') || '-']));
+  /* detalle */
+  section('Detalle de fallas e issues', null, 36);
+  table([{h:'Apertura', w:21}, {h:'Servicio', w:17}, {h:'Detalle', w:30}, {h:'Issue', w:11}, {h:'Responsable', w:24}, {h:'Cierre', w:21}, {h:'Horas', w:9, align:'right'}, {h:'ANS', w:13}, {h:'Proyectos', w:26}],
+    D.ev.map(x => [fmtDateTime(x.fecha), x.hoja, x.detalle + (x.descError ? ' - ' + x.descError.slice(0, 80) : ''), x.issue ? '#' + x.issue : '-', x.asignado, x.cierre ? fmtDateTime(x.cierre) : 'Activa', f1(x.hAns), st(x), x.afect.map(a => a.nombre).join(', ') || '-']), {fs:7});
+  /* pie */
+  const n = doc.getNumberOfPages();
+  for(let i = 1; i <= n; i++){ doc.setPage(i); font(7.5); setInk(PC.mute); doc.text(pdfT('QUQI_QA  |  Informe de Ambientes ' + env + '  |  ' + dl(D.r.d) + ' al ' + dl(D.r.h)), M, PH - 8); doc.text(i + ' / ' + n, PW - M, PH - 8, {align:'right'}); }
+  return doc;
+}
+async function ambRepPdf(){
+  if(ambRep.busy) return; ambRep.busy = true; render();
+  try{
+    const JsPDF = await loadPdfLib(), D = ambRepData(), doc = ambRepBuildPdf(JsPDF, D);
+    await ambRepSave({ filename: ambRepBase(D) + '.pdf', data: new Uint8Array(doc.output('arraybuffer')) });
+  } catch(e){ console.error(e); toast('No se pudo generar el PDF.'); }
+  ambRep.busy = false; render();
+}
+function ambRepPanel(){
+  const r = ambRepRange(), D = ambRepData(), pre = (k, l) => `<button class="chipbtn" type="button" data-act="amb-rep-preset" data-k="${k}">${l}</button>`;
+  const kp = (l, v, s) => `<div class="tile"><div class="l">${l}</div><div class="v">${v}</div>${s ? `<div class="small">${s}</div>` : ''}</div>`;
+  return `<div class="panel"><div class="panel-head"><div><h2>Informe por fechas · ${ambEnvName()}</h2><p class="hint">Elige el período y descarga el informe con proyectos afectados, fallas, issues, asignación, tiempos de respuesta frente al ANS, objetivos de mejora y acciones.</p></div></div>
+    <div class="flexrow" style="align-items:flex-end;gap:10px;flex-wrap:wrap;">
+      <div><label class="field-label" for="ambRepD">Desde</label><input type="date" id="ambRepD" data-f="ambRep" data-k="desde" value="${escapeHtml(r.d)}" /></div>
+      <div><label class="field-label" for="ambRepH">Hasta</label><input type="date" id="ambRepH" data-f="ambRep" data-k="hasta" value="${escapeHtml(r.h)}" /></div>
+      <div><label class="field-label" for="ambRepG">Agrupar por</label><select id="ambRepG" data-f="ambRep" data-k="gran"><option value="auto" ${ambRep.gran==='auto'?'selected':''}>Automático (${AMB_GRAN_NAME[D.gran]})</option><option value="dia" ${ambRep.gran==='dia'?'selected':''}>Día</option><option value="semana" ${ambRep.gran==='semana'?'selected':''}>Semana</option><option value="mes" ${ambRep.gran==='mes'?'selected':''}>Mes</option></select></div>
+      <button class="btn btn-sm btn-primary" type="button" data-act="amb-rep-pdf" ${ambRep.busy ? 'disabled' : ''}>⬇ Informe (PDF)</button><button class="btn btn-sm" type="button" data-act="amb-rep-xls">⬇ Datos (Excel)</button></div>
+    <div class="flexrow" style="margin:8px 0 10px;gap:6px;flex-wrap:wrap;">${pre('30','Últimos 30 días')}${pre('mes','Este mes')}${pre('mesant','Mes anterior')}${pre('90','Últimos 90 días')}${pre('anio','Este año')}${pre('todo','Todo el histórico')}</div>
+    <div class="daytiles">${kp('Fallas', D.totalFallas, D.servicios + ' servicio(s)')}${kp('Solucionadas', D.sol.length)}${kp('Activas hoy', D.abiertas.length, D.venc ? D.venc + ' vencida(s)' : '')}${kp('Cumple ANS', D.pct==null ? '—' : fmtPct(D.pct), 'meta ' + D.meta + ' h' + (D.ans.laboral ? ' hábiles' : ''))}${kp('Promedio', D.prom==null ? '—' : ambHfmt(D.prom), D.med==null ? '' : 'mediana ' + ambHfmt(D.med))}${kp('Proyectos afectados', D.proyectos.length)}</div></div>`;
+}
 function ambHistView(){
   const pairs = ambPair(ambHist).reverse(), st = ambStats(pairs, ambNowIso());
   const adm = isAdmin() && !!ambNS, nCols = adm ? 9 : 8;
@@ -5921,7 +6220,7 @@ function ambHistView(){
       <td class="small">${r.horas!=null ? (r.horas >= 48 ? Math.round(r.horas/24*10)/10 + ' d' : Math.round(r.horas*10)/10 + ' h') : '—'}</td>
       <td>${ambHistEnvio(r)}<details data-key="${escapeHtml(key)}" ${openDetails.has(key) ? 'open' : ''}><summary class="small" style="cursor:pointer;">Ver correo</summary><pre class="msgpre" style="min-width:280px;">${escapeHtml(msgT)}</pre></details></td></tr>`;
   }).join('');
-  return `<div class="panel"><div class="panel-head"><div><h2>Histórico de incidentes · ${ambEnvName()}</h2><p class="hint">${st.total} incidentes · ${st.solucionados} solucionados · ${st.abiertos} abiertos${st.promHoras!=null ? ' · tiempo promedio de resolución ' + (st.promHoras >= 48 ? Math.round(st.promHoras/24*10)/10 + ' días' : Math.round(st.promHoras*10)/10 + ' h') : ''}</p></div>
+  return ambRepPanel() + `<div class="panel"><div class="panel-head"><div><h2>Histórico de incidentes · ${ambEnvName()}</h2><p class="hint">${st.total} incidentes · ${st.solucionados} solucionados · ${st.abiertos} abiertos${st.promHoras!=null ? ' · tiempo promedio de resolución ' + (st.promHoras >= 48 ? Math.round(st.promHoras/24*10)/10 + ' días' : Math.round(st.promHoras*10)/10 + ' h') : ''}</p></div>
     <button class="btn btn-sm" data-act="amb-export" type="button">⬇ Histórico (Excel)</button></div>${adm ? ambHistAdminBar() : ''}
     <div class="tablewrap"><table class="ambtbl"><thead><tr>${adm ? '<th></th>' : ''}<th>Fecha</th><th>Servicio</th><th>Detalle</th><th>Falla</th><th>Issue</th><th>Estado</th><th>Tiempo abierto</th><th>Correo</th></tr></thead><tbody>${rows || `<tr><td colspan="${nCols}" class="small" style="padding:14px;">Aún no hay incidentes registrados.</td></tr>`}</tbody></table></div>${pairs.length > 300 ? `<div class="small" style="margin-top:8px;">Se muestran los 300 más recientes; el Excel descarga todos.</div>` : ''}</div>`;
 }
@@ -5942,6 +6241,11 @@ function ambCfgView(){
     <label class="field-label">Correos de destino (separados por coma)</label><textarea data-f="ambCfg" data-k="correos" rows="3">${escapeHtml(c.correos)}</textarea>
     <div class="rowgrid" style="margin-top:12px;"><div><label class="field-label">Enlace de evidencias / histórico (va en los correos)</label>${inp('evidenciaUrl', c.evidenciaUrl, 'https://…')}</div>
       <div><label class="field-label">Recordatorio cada (horas)</label>${inp('horasRecordatorio', c.horasRecordatorio, '24', true)}</div></div>
+    <h3 style="margin:18px 0 6px;font-size:14px;">ANS de solución del ambiente</h3>
+    <p class="small" style="margin:0 0 8px;">Tiempo máximo para solucionar una falla de ambiente, contado desde que se abre hasta que se cierra. Se usa para medir cada falla en el informe por fechas.</p>
+    <div class="rowgrid"><div><label class="field-label">Meta de solución (horas)</label>${inp('ans.horas', c.ans.horas, '24', true)}</div>
+      <div><label class="field-label">Cómo se cuentan las horas</label><select data-f="ambAnsLab" aria-label="Cómo se cuentan las horas"><option value="1" ${c.ans.laboral ? 'selected' : ''}>Solo horas hábiles (lun-vie)</option><option value="0" ${c.ans.laboral ? '' : 'selected'}>Horas corridas</option></select></div></div>
+    ${c.ans.laboral ? `<div class="rowgrid" style="margin-top:8px;"><div><label class="field-label">Jornada: inicio (hora)</label>${inp('ans.inicio', c.ans.inicio, '8', true)}</div><div><label class="field-label">Jornada: fin (hora)</label>${inp('ans.fin', c.ans.fin, '17', true)}</div></div>` : ''}
     <h3 style="margin:18px 0 6px;font-size:14px;">Issue en Azure DevOps</h3>
     <div class="rowgrid"><div><label class="field-label">Area Path</label>${inp('azure.area', c.azure.area)}</div><div><label class="field-label">Iteration Path</label>${inp('azure.iteracion', c.azure.iteracion)}</div></div>
     <div class="rowgrid" style="margin-top:8px;"><div><label class="field-label">Etiqueta (Tags)</label>${inp('azure.etiqueta', c.azure.etiqueta)}</div><div><label class="field-label">Flujo funcional</label>${inp('azure.flujo', c.azure.flujo)}</div></div>
@@ -6418,7 +6722,7 @@ async function azSave(){
 }
 function certUseAzure(){
   const p = currentProject(), doc = azDoc(p); if(!p || !certDraft || !doc || !(doc.bugs||[]).length) return;
-  const bugs = cloneJ(doc.bugs).map(b => Object.assign({}, b, {h:null}));
+  const bugs = cloneJ(doc.bugs).map(b => Object.assign({}, b, {h:null}, (p.bugPrio && p.bugPrio[b.id]!=null) ? {pov:p.bugPrio[b.id]} : {}));
   matchBugsToHU(bugs, certDraft.historias);
   certDraft.bugs = bugs; certDraft.file = null; certDraft.fileName = ''; certDraft.pasted = ''; recomputeCert();
   const sin = bugs.filter(b => !b.h).length;
@@ -6526,18 +6830,6 @@ async function addAnalyst(){
 }
 function slotOf(s){ return bit.analystId ? ensureDay(bit.analystId, bit.date).slots[s] : null; }
 function curKey(){ return dayKey(bit.analystId, bit.date); }
-function addBug(s){
-  const id = (($('#bugId') && $('#bugId').value) || '').replace(/^#/, '').trim();
-  const min = Math.max(1, Math.round(Number($('#bugMin') && $('#bugMin').value) || 15));
-  const n = (($('#bugNote') && $('#bugNote').value) || '').trim().slice(0,80);
-  if(!id){ toast('Escribe el número del bug'); return; }
-  const x = slotOf(s); if(!x) return;
-  const pn = (($('#bugPj') && $('#bugPj').value) || '').trim().slice(0,120), u = bugSafeUrl($('#bugUrl') && $('#bugUrl').value);
-  if((($('#bugUrl') && $('#bugUrl').value) || '').trim() && !u){ toast('El enlace del bug debe empezar por https://'); return; }
-  const pr = pn ? projects.find(p => p.name.trim().toLowerCase()===pn.toLowerCase()) : null;
-  const bug = {id, min, n}; if(pn) bug.pn = pr ? pr.name : pn; if(pr) bug.pid = pr.id; if(u) bug.u = u;
-  x.bugs.push(bug); queueSave(curKey()); bit.bugForm = null; render();
-}
 
 
 /* ---- eliminar proyecto ---- */
@@ -7029,10 +7321,6 @@ function onClick(e){
     case 'bit-today': bit.date = ymd(new Date()); bit.month = ymOf(new Date()); render(); break;
     case 'bit-view': bit.view = el.dataset.v; bit.bugForm = null; render(); break;
     case 'bit-month': { const [y,m] = bit.month.split('-').map(Number); const d = new Date(y, m-1+Number(el.dataset.d), 1); bit.month = ymOf(d); render(); break; }
-    case 'bit-bug-open': bit.bugForm = el.dataset.s; render(); { const i = $('#bugId'); if(i) i.focus(); } break;
-    case 'bit-bug-close': bit.bugForm = null; render(); break;
-    case 'bit-bug-add': addBug(el.dataset.s); break;
-    case 'bit-bug-del': { const x = slotOf(el.dataset.s); if(x){ x.bugs.splice(Number(el.dataset.bi),1); queueSave(curKey()); render(); } break; }
   }
 }
 function onInput(e){
@@ -7108,6 +7396,7 @@ function onChange(e){
   switch(f){
     case 'recMomento': recForm = Object.assign(recForm || {}, {momento: el.value}); recPrevRefresh(); break;
     case 'rpMotivo': if(repForm){ const was = repForm.motivo; repForm.motivo = el.value; if((was==='otro') !== (el.value==='otro')) render(); } break;
+    case 'bugPrio': { const bp = currentProject(); if(bp && canEdit()){ const id = el.dataset.id, v = el.value; patchProject(np => { np.bugPrio = Object.assign({}, np.bugPrio || {}); if(v==='') delete np.bugPrio[id]; else np.bugPrio[id] = Number(v); }).then(() => toast(v==='' ? 'Prioridad: vuelve a la de Azure' : 'Prioridad actualizada: ' + PRIO_LABEL[Number(v)])); } break; }
     case 'azfEst': case 'azfPri': { const ap = currentProject(); if(ap){ const cur = Object.assign({g:'todos', est:'', pri:''}, azFilt[ap.id]); if(f==='azfEst') cur.est = el.value; else cur.pri = el.value; azFilt[ap.id] = cur; render(); } break; }
     case 'seg': {
       const k = el.dataset.k, p = currentProject();
@@ -7134,7 +7423,6 @@ function onKeydown(e){
   const t = e.target;
   if(e.key==='Enter'){
     if(t.id==='newAnalyst'){ e.preventDefault(); addAnalyst(); return; }
-    if(t.id==='bugId' || t.id==='bugMin' || t.id==='bugNote' || t.id==='bugPj' || t.id==='bugUrl'){ e.preventDefault(); if(bit.bugForm) addBug(bit.bugForm); return; }
   }
   if((e.key==='Enter' || e.key===' ') && t.getAttribute && t.getAttribute('role')==='button' && t.dataset.act){ e.preventDefault(); t.click(); }
 }
